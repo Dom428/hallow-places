@@ -44,7 +44,7 @@ export function createNotifier({ settings, log = () => {}, fetchImpl = globalThi
   return { send };
 }
 
-const TAGS = { arrive: 'house', leave: 'wave', notLeft: 'hourglass', notArrived: 'hourglass', battery: 'battery', noUpdate: 'grey_question', stationary: 'round_pushpin', test: 'white_check_mark' };
+const TAGS = { checkin: 'white_check_mark', arrive: 'house', leave: 'wave', notLeft: 'hourglass', notArrived: 'hourglass', battery: 'battery', noUpdate: 'grey_question', stationary: 'round_pushpin', test: 'white_check_mark' };
 
 export function validUrl(u) {
   try { const x = new URL(String(u || '')); return x.protocol === 'https:' || x.protocol === 'http:'; } catch { return false; }

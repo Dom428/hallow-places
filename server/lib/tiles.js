@@ -121,7 +121,7 @@ export function directOrigins(resolved) {
 //   - at most 2 requests at a time per source, the same tile never fetched twice at once, no prefetching
 //   - a User-Agent that names the app; when a provider fails, a stale copy is served instead of hammering it
 //   - the folder is trimmed to tileCacheMB (oldest first) in the hourly sweep
-export const USER_AGENT = 'HallowPlaces/1.1 (self-hosted family map; +https://github.com/Dom428/hallow-places)';
+export const USER_AGENT = 'HallowPlaces/1.2 (self-hosted family map; +https://github.com/Dom428/hallow-places)';
 export function createTileCache({ dir, providers = PROVIDERS, fetchImpl = globalThis.fetch, now = () => Date.now(), log = () => {}, maxPerSource = 2, timeoutMs = 10000 }) {
   const root = path.join(dir, 'tiles');
   const inflight = new Map(), active = new Map(), queues = new Map();

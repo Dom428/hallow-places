@@ -126,6 +126,7 @@ again (or set **Public address** on the Admin page) - it goes into the phones' s
 | `ADMIN_PASSWORD` | empty | Sets the admin password on the first start instead of the setup code |
 | `DATA_DIR` | `/data` in Docker | Where config, state and history are kept |
 | `LOG` | on | `off` = no log lines. Locations, tokens, passwords and the webhook are never logged either way |
+| `APP_DIR` | `<DATA_DIR>/app` | Where Hallow Places for Android's `latest.json` and APK are served from (`/app/...`, see below) |
 | `DEMO` | off | `1` = demo mode: the map shows a made-up family instead of the real one (real data is kept, just hidden; the demo is never pushed or saved). Off by default - leave it off once the family uses it |
 
 Everything else (history kept, map style and satellite source, the tile cache, demo mode, arrive / leave tuning,
@@ -166,6 +167,15 @@ naming Hallow Places, and only fetches what a signed-in viewer is looking at - n
 open proxy. The folder is kept under 500 MB (Admin > Map), least recently used tiles first. Turn the cache off and the
 browsers load those tiles directly instead. A custom **Street map tiles URL** (Admin > Settings: `{z}`, `{x}`, `{y}`
 and optionally `{s}`, plus its credit line) is always loaded directly by the browsers.
+
+## The Android app's updates
+
+Hallow Places for Android checks `https://<your address>/app/latest.json` for updates and installs only a release
+signed with its own update key. To publish one, run its `tools\publish-update.ps1` on the PC with the keys (it writes
+`latest.json` and `HallowPlaces-<version>.apk` into `server\data\app` by default, or `-Folder <path>`), then copy
+both files into the data volume's `app` folder on the NAS (`docker volume inspect hallow-places-data` shows where;
+create `app` the first time). `https://<your address>/app/` then downloads the newest APK - handy for a new phone,
+and the phone setup dialog links to it. Nothing else in that folder is served.
 
 ## Updating
 

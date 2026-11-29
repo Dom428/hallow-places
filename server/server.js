@@ -1,6 +1,9 @@
 // Hallow Places: private family location sharing on your own server. Phones run the free OwnTracks app in HTTP mode
 // and post here; the family sees each other on a map, and smarter alerts (with hysteresis, quiet hours and no repeat
 // spam) go to the in-app feed, a Discord webhook and/or ntfy. No npm packages: just Node's standard library.
+// Since 1.2 the Hallow Places app for Android talks to the same /pub endpoint (it speaks OwnTracks' protocol) and, with the
+// same phone token, to a small API under /api/phone/ (the family, the alerts feed, tracks, pause for a while, check-in);
+// updates for the app are served from <data>/app (/app/latest.json, signed with the app's own update key).
 // Locations, tokens, passwords, the webhook and keys are never logged.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -16,7 +19,7 @@ import { encode as qrEncode, toSvg } from './lib/qr.js';
 import { PROVIDERS, SATELLITES, STYLES, KEY_HELP, resolveStyles, directOrigins, createTileCache } from './lib/tiles.js';
 import { createDemo } from './lib/demo.js';
 
-export const VERSION = '1.1';
+export const VERSION = '1.2';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COLORS = ['#F07820', '#7A5CC0', '#2E9E6A', '#2F7FD8', '#D8436A', '#B8901E', '#1E9EA8', '#8C6A4A'];
 const FROM_TUNNEL = ip => /^(127\.|::1$|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -35,6 +38,7 @@ export function config(env = process.env) {
     timeZone: env.TZ || '',
     log: env.LOG !== 'off',
     demo: /^(1|true|on|yes)$/i.test(String(env.DEMO || '')),   // made-up family on the map (lib/demo.js); off by default
+    appDir: env.APP_DIR || '',   // Hallow Places for Android updates (latest.json + APK); default <data>/app
   };
 }
 
@@ -125,6 +129,12 @@ export function createServer(opts = {}) {
 
   // ---- what a viewer may see: nobody's position while they've paused sharing (not even the admin's)
   const visible = p => !p.paused;
+  // "hide my location for an hour" (the app, 1.2): a pause with an end the person chose; it ends by itself
+  function resumeExpired() {
+    let changed = false;
+    for (const p of C.people) if (p.paused && p.pausedUntil && p.pausedUntil <= now()) { p.paused = false; p.pausedUntil = null; p.pausedAt = null; changed = true; log(`${p.user}'s pause ended`); }
+    if (changed) store.saveConfig();
+  }
   function publicPerson(p) {
     const out = { id: p.id, name: p.name, tid: p.tid, color: p.color, paused: !!p.paused };
     if (!visible(p)) return out;
@@ -144,13 +154,14 @@ export function createServer(opts = {}) {
     const s = S();
     return {
       paused: !!p.paused,
+      pausedUntil: p.paused && p.pausedUntil ? p.pausedUntil : null,
       shared: ['Your position and how accurate it is', 'Battery level and whether it is charging', 'Speed', 'When your phone last sent an update', "Today's track (and earlier days kept for " + s.retentionDays + ' days)', 'Arrivals at and departures from Places'],
       viewers: viewersOf().filter(n => n !== p.name),
       admin: true,
       pushes: [validUrl(s.discordWebhook) ? 'a Discord channel (webhook)' : null, s.ntfyTopic ? 'an ntfy topic' : null].filter(Boolean),
       retentionDays: s.retentionDays,
       encrypted: !!p.encrypt,
-      devices: (p.devices || []).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || null, plaintextRefused: !!d.plaintextRefused })),
+      devices: (p.devices || []).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || null, plaintextRefused: !!d.plaintextRefused, app: d.app || null })),
       quiet: p.quiet || null,
       days: store.days(p.id).length,
     };
@@ -171,18 +182,27 @@ export function createServer(opts = {}) {
     downloads.set(id, { text, name: `${p.user}-${d.id}.otrc`, expires: now() + 30 * 60000 });
     const link = inlineLink(conf);
     log(`phone set up for ${p.user} (${d.id})`);
-    return { user: p.user, device: d.id, url: conf.url, token, encrypted: !!conf.encryptionKey, inline: link, otrc: `${baseUrl(req)}/otrc/${id}`, qr: toSvg(qrEncode(link)) };
+    return { user: p.user, device: d.id, url: conf.url, token, encrypted: !!conf.encryptionKey, inline: link, otrc: `${baseUrl(req)}/otrc/${id}`, qr: toSvg(qrEncode(link)), androidApp: !!appRelease() };
   }
+
+  // a phone's HTTP Basic sign-in (user name + its token): { p, dev } or null; failures are limited per visitor
+  function phoneAuth(req) {
+    const cred = parseBasic(req.headers.authorization);
+    const p = cred && C.people.find(x => x.user === String(cred.user).toLowerCase());
+    const dev = p && (p.devices || []).find(d => tokenMatches(cred.pass, d.tokenHash));
+    return dev ? { p, dev } : null;
+  }
+  const refuse = (req, res) => { pubFails.fail(clientIp(req)); log('phone sign-in refused'); res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Hallow Places"' }); return res.end(); };
 
   // ---- OwnTracks HTTP mode
   async function handlePub(req, res) {
     const ip = clientIp(req);
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
     if (pubFails.blocked(ip)) return fail(res, 429, 'too many failed sign-ins');
-    const cred = parseBasic(req.headers.authorization);
-    const p = cred && C.people.find(x => x.user === String(cred.user).toLowerCase());
-    const dev = p && (p.devices || []).find(d => tokenMatches(cred.pass, d.tokenHash));
-    if (!dev) { pubFails.fail(ip); log('OwnTracks sign-in refused'); res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Hallow Places"' }); return res.end(); }
+    const a = phoneAuth(req);
+    if (!a) return refuse(req, res);
+    const { p, dev } = a;
+    resumeExpired();
     let text;
     try { text = await readBody(req, 64 * 1024); } catch (e) { return fail(res, e.code || 400, 'body'); }
     const r = parseMessage(text, p.encryptionKey);
@@ -215,6 +235,108 @@ export function createServer(opts = {}) {
       if (pushed[dev.id] !== ver) { items.push(setWaypointsCmd(C.places)); pushed[dev.id] = ver; store.saveState(); }
     }
     return json(res, 200, reply(items, r.encrypted ? p.encryptionKey : null));
+  }
+
+  // ---- the Hallow Places app (1.2): the same phone token as /pub, for what OwnTracks has no message for. Real people only
+  // (demo mode is for the web page); a paused person still sees the family, but nobody sees them.
+  async function handlePhone(req, res, u) {
+    if (pubFails.blocked(clientIp(req))) return fail(res, 429, 'too many failed sign-ins');
+    const a = phoneAuth(req);
+    if (!a) return refuse(req, res);
+    const { p, dev } = a;
+    let body = {};
+    if (req.method === 'POST') {
+      if (req.headers['x-hallow'] !== '1') return fail(res, 403, 'missing header');   // like the web API: no cross-site posts
+      try { const t = await readBody(req, 16 * 1024); body = t ? JSON.parse(t) : {}; } catch (e) { return fail(res, e.code === 413 ? 413 : 400, 'bad request'); }
+      if (!body || typeof body !== 'object') body = {};
+    } else if (req.method !== 'GET') return fail(res, 405, 'method');
+    resumeExpired();
+    dev.lastSeen = now();
+    const s = S(), route = req.method + ' ' + u.pathname;
+    const meInfo = () => {
+      const at = store.state.at[p.id] && place(store.state.at[p.id]);
+      return { id: p.id, name: p.name, tid: p.tid, color: p.color, paused: !!p.paused, pausedUntil: p.paused && p.pausedUntil ? p.pausedUntil : null, at: at ? at.name : null };
+    };
+    if (route === 'GET /api/phone/family') {
+      const st = resolveStyles(s);
+      return json(res, 200, {
+        version: VERSION, me: meInfo(), timeZone: tz(), retentionDays: s.retentionDays, now: now(),
+        people: C.people.map(publicPerson), places: C.places.map(x => ({ ...publicPlace(x), tst: x.tst })), feed: visibleFeed(60),
+        map: { styles: st.styles, defaultStyle: st.default, maxZoom: s.maxZoom },
+        sharing: sharingFor(p),
+        // what this server can do for the app; there is no SOS: alerts go to the feed, Discord and ntfy, not to an emergency service
+        features: { pauseFor: true, checkin: true, track: true, tiles: s.tileCache !== false, sos: false },
+      });
+    }
+    if (route === 'GET /api/phone/feed') {
+      // alerts polling: what's new since the last item the phone saw (ms)
+      const since = Number(u.searchParams.get('since')) || 0;
+      return json(res, 200, { now: now(), feed: visibleFeed(300).filter(x => x.ts > since).slice(0, 100) });
+    }
+    if (route === 'GET /api/phone/track') {
+      const o = person(u.searchParams.get('person'));
+      if (!o || !visible(o)) return json(res, 200, { points: [] });
+      const d = u.searchParams.get('date') || '';
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : localTime(now(), tz()).date;
+      const pts = store.readDay(o.id, date).filter(f => !(f.acc > s.maxAccuracy * 2)).map(f => [f.lat, f.lon, f.tst, f.acc ?? null]);
+      return json(res, 200, { person: o.id, date, points: pts, days: store.days(o.id) });
+    }
+    if (route === 'POST /api/phone/pause') {
+      // { paused: true, minutes: 60 } = hide me for an hour (it ends by itself); { paused: true } = until I resume; { paused: false } = resume
+      const hasMin = body.minutes !== undefined && body.minutes !== null;
+      const minutes = hasMin ? fin(body.minutes, 1, 1440) : null;
+      if (hasMin && minutes == null) return fail(res, 400, 'minutes: 1-1440');
+      p.paused = !!body.paused; p.pausedAt = p.paused ? now() : null; p.pausedUntil = p.paused && minutes ? now() + Math.round(minutes) * 60000 : null;
+      store.saveConfig();
+      log(`${p.user} ${p.paused ? 'paused' : 'resumed'} sharing in the app`);
+      return json(res, 200, { ok: true, me: meInfo() });
+    }
+    if (route === 'POST /api/phone/checkin') {
+      // "I'm here / I'm OK": a feed item (and a push, outside the person's quiet hours) naming the Place they're at
+      if (p.paused) return fail(res, 409, 'sharing is paused - resume to check in');
+      const at = store.state.at[p.id] && place(store.state.at[p.id]);
+      const note = str(body.text, 80).replace(/[\u0000-\u001f]/g, ' ').trim();
+      const text = `${p.name} checked in${at ? ' at ' + at.name : ''}${note ? ': ' + note : ''}`;
+      const alert = engine.emit('checkin', p, { place: at ? at.id : null, text, key: `checkin:${p.id}`, push: true, ttlMin: 1 });
+      if (!alert) return fail(res, 429, 'you checked in a moment ago');
+      return json(res, 200, { ok: true, alert });
+    }
+    if (route === 'POST /api/phone/hello') {
+      // the app says what it is (shown on the Admin page by the phone) and the device name chosen on the phone
+      const name = str(body.name, 40).replace(/[\u0000-\u001f]/g, ' ').trim(); if (name) dev.name = name;
+      const app = str(body.app, 60).replace(/[^\w .()-]/g, ''); if (app) dev.app = app;
+      store.saveConfig();
+      return json(res, 200, { ok: true, version: VERSION, device: dev.id });
+    }
+    return fail(res, 404, 'not found');
+  }
+
+  // ---- Hallow Places for Android updates: latest.json and the APK it names, from <data>/app (or APP_DIR). Public on
+  // purpose (a new phone can download the app from /app/); the app installs only a release signed with its own update key.
+  const appDir = () => cfg.appDir || path.join(cfg.dataDir, 'app');
+  function appRelease() {
+    try { const j = JSON.parse(fs.readFileSync(path.join(appDir(), 'latest.json'), 'utf8')); return j && /^[A-Za-z0-9_.-]{1,80}\.apk$/.test(j.file) ? j : null; } catch { return null; }
+  }
+  async function handleApp(req, res, u) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+    const notFound = text => { res.writeHead(404, headers('text/plain; charset=utf-8')); return res.end(text); };
+    const rel = appRelease();
+    if (!rel) return notFound('There is no Hallow Places app release on this server.');
+    const name = u.pathname.replace(/^\/app\/?/, '');
+    if (name === '') { res.writeHead(302, { Location: '/app/' + rel.file, 'Cache-Control': 'no-store' }); return res.end(); }
+    if (name === 'latest.json') {
+      const t = await fs.promises.readFile(path.join(appDir(), 'latest.json')).catch(() => null);
+      if (!t) return notFound('Not found');
+      res.writeHead(200, headers('application/json; charset=utf-8'));
+      return res.end(req.method === 'HEAD' ? undefined : t);
+    }
+    if (name !== rel.file) return notFound('Not found');
+    const f = path.join(appDir(), rel.file);
+    const st = await fs.promises.stat(f).catch(() => null);
+    if (!st || !st.isFile()) return notFound('Not found');
+    res.writeHead(200, headers('application/vnd.android.package-archive', { 'Content-Length': st.size, 'Content-Disposition': `attachment; filename="${rel.file}"` }));
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
   }
 
   // ---- validation helpers for the admin
@@ -260,6 +382,7 @@ export function createServer(opts = {}) {
   // ---- web API
   async function handleApi(req, res, u) {
     const ip = clientIp(req);
+    resumeExpired();
     const sid = cookie(req, 'hp_session');
     const sess = sessions.get(sid);
     let who = sess ? sess.who : null;
@@ -335,7 +458,7 @@ export function createServer(opts = {}) {
       if (!me) return fail(res, 400, 'the admin has no sharing of their own');
       if (route === 'GET /api/me') return json(res, 200, { id: me.id, name: me.name, user: me.user, ...sharingFor(me) });
       if (route === 'POST /api/me/pause') {
-        me.paused = !!body.paused; me.pausedAt = me.paused ? now() : null; store.saveConfig();
+        me.paused = !!body.paused; me.pausedAt = me.paused ? now() : null; me.pausedUntil = null; store.saveConfig();
         log(`${me.user} ${me.paused ? 'paused' : 'resumed'} sharing`);
         return json(res, 200, { ok: true, paused: me.paused });
       }
@@ -357,7 +480,7 @@ export function createServer(opts = {}) {
     try {
       if (route === 'GET /api/admin') {
         return json(res, 200, {
-          people: C.people.map(p => ({ id: p.id, user: p.user, name: p.name, tid: p.tid, color: p.color, hasPassword: !!p.passwordHash, encrypt: !!p.encrypt, paused: !!p.paused, quiet: p.quiet || null, days: store.days(p.id).length, devices: (p.devices || []).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || null, plaintextRefused: !!d.plaintextRefused })) })),
+          people: C.people.map(p => ({ id: p.id, user: p.user, name: p.name, tid: p.tid, color: p.color, hasPassword: !!p.passwordHash, encrypt: !!p.encrypt, paused: !!p.paused, quiet: p.quiet || null, days: store.days(p.id).length, devices: (p.devices || []).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || null, plaintextRefused: !!d.plaintextRefused, app: d.app || null })) })),
           places: C.places.map(publicPlace), rules: C.rules, ruleTypes: RULE_TYPES,
           settings: { ...s, discordWebhook: undefined, ntfyToken: undefined, esriKey: undefined, maptilerKey: undefined, discordWebhookSet: validUrl(s.discordWebhook), ntfyTokenSet: !!s.ntfyToken, esriKeySet: !!s.esriKey, maptilerKeySet: !!s.maptilerKey },
           satellites: SATELLITES.map(id => ({ id, name: PROVIDERS[id].name, key: PROVIDERS[id].key || null, help: KEY_HELP[id] || null, attribution: PROVIDERS[id].attribution })),
@@ -412,7 +535,7 @@ export function createServer(opts = {}) {
       if (route === 'POST /api/admin/person/pause') {
         // the admin may pause someone (more privacy), but only the person can resume their own sharing
         const p = person(body.id); if (!p) throw new Error('no such person');
-        p.paused = true; p.pausedAt = now(); store.saveConfig();
+        p.paused = true; p.pausedAt = now(); p.pausedUntil = null; store.saveConfig();
         return json(res, 200, { ok: true });
       }
       if (route === 'POST /api/admin/place') {
@@ -508,12 +631,18 @@ export function createServer(opts = {}) {
     try { u = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
     try {
       if (u.pathname === '/pub' || u.pathname === '/pub/') return await handlePub(req, res);
+      if (u.pathname.startsWith('/api/phone/')) return await handlePhone(req, res, u);
       if (u.pathname.startsWith('/api/')) return await handleApi(req, res, u);
+      if (u.pathname === '/app' || u.pathname.startsWith('/app/')) return await handleApp(req, res, u);
       if (u.pathname === '/healthz') return json(res, 200, { ok: true, app: 'Hallow Places', version: VERSION, uptime: Math.round(process.uptime()) });
       if (u.pathname.startsWith('/tiles/')) {
-        // the tile cache, for signed-in browsers only (also demo viewers) - never an open proxy
+        // the tile cache, for signed-in browsers only (also demo viewers) and the Hallow Places app with its phone token
+        // (1.2) - never an open proxy
         const sess = sessions.get(cookie(req, 'hp_session'));
-        if (!sess || (sess.who === 'demo' && !demoOn())) { res.writeHead(401, headers('text/plain; charset=utf-8')); return res.end(); }
+        if (!sess && req.headers.authorization) {
+          if (pubFails.blocked(clientIp(req))) { res.writeHead(429, headers('text/plain; charset=utf-8')); return res.end(); }
+          if (!phoneAuth(req)) return refuse(req, res);
+        } else if (!sess || (sess.who === 'demo' && !demoOn())) { res.writeHead(401, headers('text/plain; charset=utf-8')); return res.end(); }
         const m = /^\/tiles\/([a-zA-Z]+)\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})$/.exec(u.pathname);
         if (!m || req.method !== 'GET' || S().tileCache === false) { res.writeHead(404, headers('text/plain; charset=utf-8')); return res.end(); }
         const r = await tileCache.get(m[1], Number(m[2]), Number(m[3]), Number(m[4]));
@@ -542,7 +671,7 @@ export function createServer(opts = {}) {
   });
 
   // ---- every minute: alerts that depend on time; every hour: retention and expired links
-  const tick = () => { try { engine.tick(); } catch (e) { log('tick error:', e.message); } };
+  const tick = () => { try { resumeExpired(); engine.tick(); } catch (e) { log('tick error:', e.message); } };
   const sweep = () => {
     try { const n = store.sweep(S().retentionDays, localTime(now(), tz()).date); if (n) log(`retention: removed ${n} old day file(s)`); } catch (e) { log('retention error:', e.message); }
     for (const [k, d] of downloads) if (d.expires < now()) downloads.delete(k);

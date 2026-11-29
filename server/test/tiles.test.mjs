@@ -93,7 +93,7 @@ test('cache: fetched once with an honest User-Agent, kept for the max-age, then 
   try {
     const a = await c.get('osm', 3, 1, 2);
     assert.equal(a.status, 200); assert.equal(a.type, 'image/png'); assert.equal(a.body.toString(), 'PNGDATA:https://fake.example/3/1/2.png');
-    assert.equal(fp.calls[0].headers['User-Agent'], USER_AGENT); assert.match(USER_AGENT, /^HallowPlaces\/1\.1 \(.*github\.com\/Dom428\/hallow-places/);
+    assert.equal(fp.calls[0].headers['User-Agent'], USER_AGENT); assert.match(USER_AGENT, /^HallowPlaces\/\d+\.\d+ \(.*github\.com\/Dom428\/hallow-places/);
     for (let i = 0; i < 5; i++) assert.equal((await c.get('osm', 3, 1, 2)).status, 200);
     assert.equal(fp.calls.length, 1, 'served from disk within the max-age');
     now += 3601 * 1000;

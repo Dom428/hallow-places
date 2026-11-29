@@ -261,8 +261,8 @@ async function renderMe() {
   const m = await api.get('/api/me');
   side.innerHTML = '';
   side.append(el('<h2>Your sharing</h2>'));
-  const top = el(`<div class="box"><div class="big"><span class="state ${m.paused ? 'off' : 'on'}">${m.paused ? 'Sharing is paused' : 'Sharing is on'}</span><span class="spacer"></span><button class="${m.paused ? 'accent' : ''}" id="pause">${m.paused ? 'Resume sharing' : 'Pause sharing'}</button></div>
-    <p class="small muted">${m.paused ? 'Nobody - not even the admin - sees where you are while sharing is paused, and nothing your phone sends is kept. Only you can resume.' : 'You can pause any time: nobody, not even the admin, will see your position until you resume. You can also pause in the OwnTracks app.'}</p></div>`);
+  const top = el(`<div class="box"><div class="big"><span class="state ${m.paused ? 'off' : 'on'}">${m.paused ? 'Sharing is paused' + (m.pausedUntil ? ' until ' + esc(new Date(m.pausedUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })) : '') : 'Sharing is on'}</span><span class="spacer"></span><button class="${m.paused ? 'accent' : ''}" id="pause">${m.paused ? 'Resume sharing' : 'Pause sharing'}</button></div>
+    <p class="small muted">${m.paused ? 'Nobody - not even the admin - sees where you are while sharing is paused, and nothing your phone sends is kept. Only you can resume.' : 'You can pause any time: nobody, not even the admin, will see your position until you resume. You can also pause in the Hallow Places or OwnTracks app.'}</p></div>`);
   $('#pause', top).onclick = async () => { await api.post('/api/me/pause', { paused: !m.paused }); await refresh(); renderMe(); };
   side.append(top);
   side.append(el(`<div class="box"><b>What is shared</b><ul>${m.shared.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
@@ -272,10 +272,10 @@ async function renderMe() {
     <p class="small muted">${m.encrypted ? 'Your phone seals its messages with a key only your phone and this server know (OwnTracks payload encryption), on top of HTTPS.' : 'Your phone sends over HTTPS.'}</p></div>`));
   // phones
   const ph = el(`<div class="box"><b>Your phone</b><div id="devs"></div><div class="actions"><button class="accent" id="setup">Set up my phone</button></div>
-    <p class="small muted">Shows a QR code for the OwnTracks app. Making a new one signs out the phone that used the old one.</p></div>`);
+    <p class="small muted">Shows a QR code for the Hallow Places app for Android or the OwnTracks app. Making a new one signs out the phone that used the old one.</p></div>`);
   const devs = $('#devs', ph);
   if (!m.devices.length) devs.append(el('<div class="empty">No phone set up yet.</div>'));
-  for (const d of m.devices) devs.append(el(`<div class="item"><div class="grow">${esc(d.name)} <span class="sub">(${esc(d.id)})</span><div class="sub">${d.lastSeen ? 'Last message ' + esc(ago(d.lastSeen)) : 'Nothing received yet'}</div></div>${d.plaintextRefused ? '<span class="pill warn">sends unencrypted - scan a new QR</span>' : ''}</div>`));
+  for (const d of m.devices) devs.append(el(`<div class="item"><div class="grow">${esc(d.name)} <span class="sub">(${esc(d.id)})</span><div class="sub">${d.lastSeen ? 'Last message ' + esc(ago(d.lastSeen)) : 'Nothing received yet'}${d.app ? ' · ' + esc(d.app) : ''}</div></div>${d.plaintextRefused ? '<span class="pill warn">sends unencrypted - scan a new QR</span>' : ''}</div>`));
   $('#setup', ph).onclick = async () => showSetup(await api.post('/api/me/phone', {}), m.name);
   side.append(ph);
   // quiet hours
@@ -297,7 +297,7 @@ async function renderMe() {
 function showSetup(s, name) {
   const qr = 'data:image/svg+xml;base64,' + btoa(s.qr);
   dialog(`<h3>Set up ${esc(name)}'s phone</h3>
-    <ol class="small"><li>Install <b>OwnTracks</b> (free, App Store / Google Play).</li><li>Scan this code with the phone's camera and open it in OwnTracks - or, on the phone itself, tap <b>Open in OwnTracks</b>.</li><li>Allow location "Always" so Places and alerts work.</li></ol>
+    <ol class="small"><li>Install <b>Hallow Places</b> for Android${s.androidApp ? ` (<a href="/app/" download>download it from this server</a>)` : ''} or <b>OwnTracks</b> (free, App Store / Google Play).</li><li>In Hallow Places tap <b>Scan the setup code</b> - or scan this code with the phone's camera and open it in OwnTracks, or, on the phone itself, tap <b>Open in OwnTracks</b>.</li><li>Allow location "Always" ("Allow all the time") so Places and alerts work.</li></ol>
     <img class="qr" src="${qr}" alt="QR code with the OwnTracks setup">
     <div class="actions"><a href="${esc(s.inline)}"><button type="button" class="accent">Open in OwnTracks</button></a><a href="${esc(s.otrc)}" download><button type="button">Download .otrc file</button></a></div>
     <p class="small muted">Shown once. The download link works once, for 30 minutes. Making a new setup signs out the phone that used the old one.</p>

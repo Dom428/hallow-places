@@ -2,8 +2,8 @@
 
 **Private family location sharing on your own server - like Life360, but self-hosted, with smarter alerts.**
 
-Part of the Hallow family. The phones run the free, open-source **[OwnTracks](https://owntracks.org)** app (iOS and
-Android); Hallow Places is the server, the map and the alerts. It runs in Docker on your NAS behind a Cloudflare Tunnel
+Part of the Hallow family. The phones run **Hallow Places for Android** (since 1.2) or the free, open-source
+**[OwnTracks](https://owntracks.org)** app (iOS and Android); Hallow Places is the server, the map and the alerts. It runs in Docker on your NAS behind a Cloudflare Tunnel
 (see [NAS-DEPLOY.md](NAS-DEPLOY.md)) and needs no npm packages - just Node's standard library.
 
 ![The family map: everyone's last position, a selected day's track, Places and the alerts list (made-up data)](docs/map-desktop-light.png)
@@ -14,13 +14,14 @@ Hallow Places is for people who **know they are sharing and agreed to it**: pare
 partners, grandparents who want help. It is not for tracking anyone secretly, and it is built so it can't be used that
 way quietly:
 
-- Sharing needs the OwnTracks app installed **on the person's phone**, set up with their own QR code, and the app shows
-  that it is running. Nothing is hidden.
+- Sharing needs the Hallow Places or OwnTracks app installed **on the person's phone**, set up with their own QR code,
+  and the app shows that it is running. Nothing is hidden.
 - Everyone with a sign-in has a **Me** page that says **exactly what is shared and with whom**: which details (position,
   accuracy, battery, speed, last update, the day's track, arrivals and departures), every name that can see them, the
   admin, where alerts about them go (Discord / ntfy), and how long history is kept.
 - **Pause sharing** is one button. While paused, **nobody sees the person - not even the admin** - and nothing their
-  phone sends is kept. **Only the person can resume.** (They can also pause in the OwnTracks app.)
+  phone sends is kept. **Only the person can resume.** (They can also pause in the Hallow Places app - also "hide for an hour", which ends by itself - or in
+  OwnTracks.)
 - **Delete my history** removes every saved position and every alert about them, at once. History older than the
   retention (30 days by default) is deleted automatically.
 
@@ -62,7 +63,8 @@ Tracking someone without their knowledge is wrong and in many places illegal. Do
   - **Delivery**: the in-app **Alerts** list, a **Discord webhook** and/or **ntfy** (ntfy.sh or your own). The webhook
     URL and ntfy token are write-only on the Admin page and never logged.
 - **Phone setup by QR code**: the Admin page (or the person's own Me page) shows a QR code with the OwnTracks
-  configuration, plus *Open in OwnTracks* and a one-time `.otrc` download. Places are sent to the phones as OwnTracks
+  configuration, plus *Open in OwnTracks* and a one-time `.otrc` download - the Hallow Places app for Android scans
+  the same code. Places are sent to the phones as OwnTracks
   regions, and the family shows up in the OwnTracks app's own map too (optional).
 - **Admin page**: people (sign-in, initials, colour, quiet hours, phones and tokens), Places (click the map), rules
   and their schedules, alert channels, history retention, the map (style, satellite source and keys, tile cache), demo
@@ -76,7 +78,8 @@ Tracking someone without their knowledge is wrong and in many places illegal. Do
 
 - **OwnTracks HTTP mode** with HTTP Basic: each phone has its own **long random token** (256 bits); the server keeps only
   its SHA-256, so it can't be read back. A new phone setup signs out the old phone. Failed phone sign-ins are limited per
-  visitor.
+  visitor. The Hallow Places app's own API (`/api/phone/`, 1.2) and the tile cache take the same phone token and the
+  same limit; it never accepts a web cookie, and every POST needs the `X-Hallow` header.
 - **Payload encryption** (on by default): the phone seals every message with OwnTracks' `encryptionKey` (libsodium
   **secretbox**, XSalsa20-Poly1305) on top of HTTPS. Node has no Salsa20, so Hallow Places has a small pure-JavaScript
   secretbox (`server/lib/secretbox.js`), tested against the NaCl reference vector, the RFC 8439 Poly1305 vector and
@@ -94,6 +97,18 @@ Tracking someone without their knowledge is wrong and in many places illegal. Do
 - Limits worth knowing: the admin runs the server and could read its files; the pause and consent features protect
   people from the app, not from someone with root on your NAS. Viewers see everyone who shares (no per-viewer
   circles in 1.0).
+
+## Hallow Places for Android
+
+**[Hallow Places for Android](https://github.com/Dom428/hallow-places-android)** (1.0) is the phone half, instead of
+OwnTracks: scan the same setup QR code (or open the *Open in OwnTracks* link on the phone), and it shares in OwnTracks'
+own protocol at `/pub` (sealed with the same encryption key), so Places arrive / leave, alerts and the web map work
+exactly as with OwnTracks. With **1.2** on the server it also shows the **family map** (through this server's tile
+cache), **alerts as notifications** (it checks the feed - no Google push), people's **day tracks**, **check-in**
+("Ava checked in at Home"), **pause** and **hide for an hour**, and what is shared and with whom. No Google Play
+services, no Google Maps. Updates for it come from this server: put the signed `latest.json` and APK into the data
+volume's `app` folder (its `tools/publish-update.ps1` does that; see [NAS-DEPLOY.md](NAS-DEPLOY.md#the-android-apps-updates))
+and new phones can download it from `/app/` (the setup dialog links to it).
 
 ## Hallow apps on the PC
 
@@ -127,17 +142,25 @@ is `DEMO=1` in `.env` or Admin > Demo mode, and stays off unless you turn it on.
 
 ![Demo mode, Hybrid view: a made-up family, Places and alerts (test tiles stand in for the imagery)](docs/demo-desktop-hybrid.png)
 
-Tests: `cd server && npm test` (87 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
+Tests: `cd server && npm test` (98 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
 GPS traces, the dwell time, exit circle and low-accuracy fixes, every alert rule, battery and critical battery, no
 update, schedules and holidays, quiet hours on chosen days and urgent rules, de-duplication, auth, retention and
 deletion, secretbox vectors, the QR encoder read back by an independent decoder, demo generation, the map styles,
-attribution and the tile cache against a fake provider, the HTTP API). `node test/integration.mjs` runs the server
+attribution and the tile cache against a fake provider, the HTTP API, the Android app's phone API, pause with an end,
+check-in, tiles with the phone token and app updates). `node test/integration.mjs` runs the server
 with a fake OwnTracks phone replaying a made-up day, local stand-ins for Discord, ntfy and the street and satellite
 tiles, and muted headless Edge at phone and desktop sizes in light and dark (the style switch and its credits, demo
 mode); Edge is always killed afterwards and the run stops itself after 5 minutes. All places and positions in the tests
 and pictures are made up (in the open Atlantic Ocean; the demo's in a public park).
 
 ## What's new
+
+- **1.2** - For **Hallow Places for Android**: a small API with the phone's own token (`/api/phone/family`, `feed`,
+  `track`, `pause`, `checkin`, `hello`), **hide for an hour** (a pause that ends by itself; the Me page shows
+  until when), **check-in** as a feed item and push ("Ava checked in at Home"), the **tile cache** for the app with the
+  phone token, the phone's name and app version on the Admin page, and **app updates** from the data folder's `app`
+  folder (`/app/latest.json`, the APK, and `/app/` for a new phone). The setup dialog mentions the app. OwnTracks
+  phones work exactly as before.
 
 - **1.1** - **Satellite and Hybrid maps** with a Street / Satellite / Hybrid switch: EOxCloudless and USGS with no key,
   Esri and MapTiler with a free key (sign-up steps on the Admin page, keys write-only), each source's credit shown, and a
