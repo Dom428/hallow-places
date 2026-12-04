@@ -17,6 +17,18 @@
 //             straight from the browser to Esri and are never stored here.
 //   maptiler  MapTiler Satellite / Hybrid. Needs a free MapTiler Cloud account and key (the free plan is for
 //             non-commercial use, with a monthly request limit). Not cached here either.
+//   maptilerStreets / maptilerStreetsDark (1.3)  MapTiler Streets (streets-v4) and its dark variant (streets-v4-dark),
+//             256 px raster tiles with the same MapTiler key and the same rules as MapTiler Satellite: straight from the
+//             browser, never cached, attribution "(c) MapTiler (c) OpenStreetMap contributors".
+//   CARTO     (Voyager / Dark Matter) is NOT offered - checked 3 December 2026 at https://carto.com/legal/basemap-terms/
+//             (updated 29 September 2026) and https://docs.carto.com/faqs/carto-basemaps: raster basemaps need a
+//             CARTO API key ("Customer must always use the Basemap Services with Customer's own unique API keys";
+//             keyless raster requests stopped on 25 September 2026), and server-side proxying or caching is not allowed.
+//             A free non-commercial key would allow direct browser use; it could be added later like MapTiler.
+//
+// Dark maps (1.3): a style with a `dark` variant (MapTiler Streets) switches to it when the map is dark; a street style
+// without one (OpenStreetMap, custom tiles) is tinted dark by the browser / the app (`darkFilter`) - no other tiles are
+// asked for. Satellite and Hybrid are photos and stay as they are.
 //
 // Keys are entered on the Admin page (write-only) and are never in this repository. A key goes to the browsers of
 // signed-in viewers inside the tile address, which is how these services work - restrict it to your Places address in
@@ -62,9 +74,21 @@ export const PROVIDERS = {
     url: 'https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}.jpg?key={key}',
     attribution: '© MapTiler © OpenStreetMap contributors', attributionUrl: 'https://www.maptiler.com/copyright/',
   },
+  maptilerStreets: {
+    name: 'MapTiler Streets', kind: 'street', cache: false, key: 'maptilerKey', maxNative: 20,
+    url: 'https://api.maptiler.com/maps/streets-v4/256/{z}/{x}/{y}.png?key={key}',
+    attribution: '© MapTiler © OpenStreetMap contributors', attributionUrl: 'https://www.maptiler.com/copyright/',
+  },
+  maptilerStreetsDark: {
+    name: 'MapTiler Streets Dark', kind: 'street', cache: false, key: 'maptilerKey', maxNative: 20,
+    url: 'https://api.maptiler.com/maps/streets-v4-dark/256/{z}/{x}/{y}.png?key={key}',
+    attribution: '© MapTiler © OpenStreetMap contributors', attributionUrl: 'https://www.maptiler.com/copyright/',
+  },
 };
 export const SATELLITES = ['eox', 'usgs', 'esri', 'maptiler'];
-export const STYLES = ['street', 'satellite', 'hybrid'];
+// streets (1.3) = MapTiler Streets, offered only with a MapTiler key. Kinds: street styles get a dark look, photos don't.
+export const STYLES = ['street', 'streets', 'satellite', 'hybrid'];
+export const STYLE_NAMES = { street: 'Street', streets: 'MapTiler Streets', satellite: 'Satellite', hybrid: 'Hybrid' };
 // how to get a key, shown on the Admin page
 export const KEY_HELP = {
   esri: ['Go to location.arcgis.com and sign up for a free ArcGIS Location Platform account.',
@@ -81,30 +105,34 @@ export const KEY_HELP = {
 const isOsmDefault = s => !s.tileUrl || s.tileUrl === OSM_URL;
 
 // the layers each style uses for these settings. proxy: true = cacheable sources go through /tiles/<source>/...
-export function resolveStyles(s, { cache = s.tileCache !== false } = {}) {
+export function resolveStyles(s, { cache = s.tileCache !== false, providers = PROVIDERS } = {}) {
   const layer = id => {
-    const p = PROVIDERS[id];
+    const p = providers[id];
     const direct = p.url.replace('{key}', encodeURIComponent(p.key ? s[p.key] || '' : ''));
     return { id, url: p.cache && cache ? `/tiles/${id}/{z}/{x}/{y}` : direct, tileSize: p.tileSize || 256, maxNative: p.maxNative, attribution: p.attribution, attributionUrl: p.attributionUrl, labels: p.kind === 'labels' };
   };
   const street = isOsmDefault(s) ? [layer('osm')]
     : [{ id: 'custom', url: s.tileUrl, tileSize: 256, maxNative: s.maxZoom || 19, attribution: s.tileAttribution || '', attributionUrl: s.tileAttributionUrl || '' }];
   let sat = SATELLITES.includes(s.satellite) ? s.satellite : 'eox', note = '';
-  if (PROVIDERS[sat].key && !s[PROVIDERS[sat].key]) { note = `${PROVIDERS[sat].name} needs a key - showing EOxCloudless instead`; sat = 'eox'; }
-  const p = PROVIDERS[sat];
+  if (providers[sat].key && !s[providers[sat].key]) { note = `${providers[sat].name} needs a key - showing EOxCloudless instead`; sat = 'eox'; }
+  const p = providers[sat];
   const satellite = [layer(sat)];
   const hybrid = p.hybrid ? [layer(p.hybrid)] : [layer(sat), layer(p.labels)];
-  const style = STYLES.includes(s.mapStyle) ? s.mapStyle : 'street';
-  return {
-    default: style, satellite: sat, note,
-    styles: { street: { layers: street, maxZoom: s.maxZoom || 19 }, satellite: { layers: satellite, maxZoom: 19 }, hybrid: { layers: hybrid, maxZoom: 19 } },
+  // kind + name (1.3) for the pickers; darkFilter: tint these tiles for a dark map; dark: the provider's own dark tiles
+  const styles = {
+    street: { layers: street, maxZoom: s.maxZoom || 19, kind: 'street', name: STYLE_NAMES.street, darkFilter: true },
+    satellite: { layers: satellite, maxZoom: 19, kind: 'satellite', name: STYLE_NAMES.satellite },
+    hybrid: { layers: hybrid, maxZoom: 19, kind: 'hybrid', name: STYLE_NAMES.hybrid },
   };
+  if (s.maptilerKey) styles.streets = { layers: [layer('maptilerStreets')], maxZoom: 20, kind: 'street', name: STYLE_NAMES.streets, dark: { layers: [layer('maptilerStreetsDark')] } };
+  const style = styles[s.mapStyle] ? s.mapStyle : 'street';
+  return { default: style, satellite: sat, note, styles };
 }
 
 // origins the browser loads tiles from directly (for the Content-Security-Policy img-src)
 export function directOrigins(resolved) {
   const out = new Set();
-  for (const st of Object.values(resolved.styles)) for (const l of st.layers) {
+  for (const st of Object.values(resolved.styles)) for (const l of [...st.layers, ...(st.dark?.layers || [])]) {
     if (l.url.startsWith('/')) continue;
     try {
       const u = new URL(l.url.replace(/\{s\}/g, 'hallowsubdomain').replace(/\{[a-z]+\}/g, '0'));
@@ -121,7 +149,7 @@ export function directOrigins(resolved) {
 //   - at most 2 requests at a time per source, the same tile never fetched twice at once, no prefetching
 //   - a User-Agent that names the app; when a provider fails, a stale copy is served instead of hammering it
 //   - the folder is trimmed to tileCacheMB (oldest first) in the hourly sweep
-export const USER_AGENT = 'HallowPlaces/1.2 (self-hosted family map; +https://github.com/Dom428/hallow-places)';
+export const USER_AGENT = 'HallowPlaces/1.3 (self-hosted family map; +https://github.com/Dom428/hallow-places)';
 export function createTileCache({ dir, providers = PROVIDERS, fetchImpl = globalThis.fetch, now = () => Date.now(), log = () => {}, maxPerSource = 2, timeoutMs = 10000 }) {
   const root = path.join(dir, 'tiles');
   const inflight = new Map(), active = new Map(), queues = new Map();

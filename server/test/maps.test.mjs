@@ -68,3 +68,29 @@ test('server: /tiles only for signed-in viewers; keys write-only; CSP follows th
     assert.equal(rules.find(x => x.type === 'battery' && x.person === 'mia').critical, 5);
   } finally { await app.close(); stand.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('1.3 server: MapTiler Streets appears with the MapTiler key, can be the first style, goes away with the key', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hp-streets-'));
+  const app = createServer({ dataDir: dir, adminPassword: 'admin-password-123', log: false, tickMs: 3600000 });
+  const base = `http://127.0.0.1:${await app.listen(0, '127.0.0.1')}`;
+  const call = async (method, p, { body, cookie } = {}) => {
+    const r = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', 'X-Hallow': '1', ...(cookie ? { Cookie: cookie } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    let json = null; try { json = await r.json(); } catch { }
+    return { status: r.status, json, headers: r.headers, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+  };
+  try {
+    const admin = (await call('POST', '/api/login', { body: { user: 'admin', password: 'admin-password-123' } })).cookie;
+    assert.equal((await call('GET', '/api/map', { cookie: admin })).json.map.styles.streets, undefined);
+    assert.equal((await call('POST', '/api/admin/settings', { cookie: admin, body: { mapStyle: 'streets' } })).status, 400, 'needs the key first');
+    assert.equal((await call('POST', '/api/admin/settings', { cookie: admin, body: { maptilerKey: 'FAKEKEY0123456789abc', mapStyle: 'streets' } })).status, 200);
+    const m = (await call('GET', '/api/map', { cookie: admin })).json.map;
+    assert.equal(m.defaultStyle, 'streets'); assert.equal(m.styles.street.darkFilter, true);
+    assert.match(m.styles.streets.dark.layers[0].url, /streets-v4-dark\/256\/\{z\}\/\{x\}\/\{y\}\.png\?key=FAKEKEY0123456789abc$/);
+    assert.match((await call('GET', '/')).headers.get('content-security-policy'), /img-src 'self' data: https:\/\/api\.maptiler\.com;/);
+    // removing the key: back to Street for everyone, nothing keyed left in the map API
+    assert.equal((await call('POST', '/api/admin/settings', { cookie: admin, body: { maptilerKey: '' } })).status, 200);
+    const m2 = (await call('GET', '/api/map', { cookie: admin })).json.map;
+    assert.equal(m2.defaultStyle, 'street'); assert.equal(m2.styles.streets, undefined);
+    assert.equal((await call('GET', '/api/admin', { cookie: admin })).json.settings.mapStyle, 'street');
+  } finally { await app.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -1,5 +1,6 @@
 // Hallow Places web app: sign in, the family map, your own sharing page, and the admin page.
 import { TileMap } from './map.js';
+import { familyStatus } from './status.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -8,9 +9,11 @@ const ICON = {
   moon: '<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
   out: '<svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
   fit: '<svg viewBox="0 0 24 24"><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/></svg>',
+  layers: '<svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg>',
 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const STYLES = [['street', 'Street'], ['satellite', 'Satellite'], ['hybrid', 'Hybrid']];
+const STYLES = [['street', 'Street'], ['satellite', 'Satellite'], ['hybrid', 'Hybrid']];   // the switch; Street uses the chosen street style
+const MAP_LOOKS = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
 const daysBoxes = (prefix, on) => DAYS.map((d, i) => `<label><input type="checkbox" name="${prefix}${i}" ${on(i) ? 'checked' : ''}>${d}</label>`).join('');
 const daysOf = (f, prefix) => DAYS.map((_, i) => f[prefix + i]?.checked ? i : -1).filter(i => i >= 0);
 
@@ -32,6 +35,7 @@ function applyTheme() {
   const pick = localStorage.getItem('hp-theme');
   document.documentElement.dataset.theme = pick === 'light' || pick === 'dark' ? pick : media.matches ? 'light' : 'dark';
   const b = $('#theme'); if (b) { b.innerHTML = document.documentElement.dataset.theme === 'dark' ? ICON.sun : ICON.moon; b.title = 'Light or dark'; }
+  const t = window.__places; if (t?.data && t.map) { applyStyle(); drawMap(); renderMapMenu(); }   // the map follows light / dark (1.3)
 }
 media.addEventListener('change', applyTheme);
 applyTheme();
@@ -120,8 +124,15 @@ async function showApp() {
   $('#mapwrap').append(fitBtn);
   // Street / Satellite / Hybrid: each browser remembers its own choice; the admin picks what new viewers see first
   const sw = el(`<div class="stylesw" role="group" aria-label="Map style">${STYLES.map(([k, n]) => `<button type="button" data-style="${k}" aria-pressed="false">${n}</button>`).join('')}</div>`);
-  sw.querySelectorAll('button').forEach(b => b.onclick = () => { localStorage.setItem('hp-style', b.dataset.style); applyStyle(); });
-  $('#mapwrap').append(sw);
+  sw.querySelectorAll('button').forEach(b => b.onclick = () => { localStorage.setItem('hp-style', b.dataset.style); applyStyle(); drawMap(); renderMapMenu(); });
+  // (1.3) next to it: which street map, and whether the map follows the page's light / dark look
+  const mb = el(`<button type="button" class="mapmenubtn" title="Map style and colours" aria-label="Map style and colours" aria-expanded="false">${ICON.layers}</button>`);
+  sw.append(mb);
+  mb.onclick = e => { e.stopPropagation(); const m = $('.mapmenu'); m.classList.toggle('hidden'); mb.setAttribute('aria-expanded', String(!m.classList.contains('hidden'))); };
+  const menu = el('<div class="mapmenu hidden" role="dialog" aria-label="Map style and colours"></div>');
+  menu.addEventListener('click', e => e.stopPropagation());
+  document.addEventListener('click', () => { menu.classList.add('hidden'); mb.setAttribute('aria-expanded', 'false'); });
+  $('#mapwrap').append(sw, menu);
   T.map.onclick = (lat, lon) => { if (T.view === 'admin' && T.pickPlace) T.pickPlace(lat, lon); };
   await refresh();
   fitAll();
@@ -141,20 +152,44 @@ function setView(v) {
   if (v === 'map') renderSide(); else if (v === 'me') renderMe(); else renderAdmin();
 }
 
+// the style shown: the switch (street | satellite | hybrid, remembered per browser, the admin's choice first) and, for
+// Street, the chosen street map (OpenStreetMap or MapTiler Streets when the admin added a MapTiler key)
+const kindOf = (id, def) => def?.kind || (id === 'hybrid' || id === 'satellite' ? id : 'street');
+function streetStyles() { return Object.entries(T.data.map.styles).filter(([id, d]) => kindOf(id, d) === 'street').map(([id, d]) => ({ id, name: d.name || 'Street' })); }
 function currentStyle() {
-  const pick = localStorage.getItem('hp-style'), m = T.data.map;
-  return m.styles[pick] ? pick : m.styles[m.defaultStyle] ? m.defaultStyle : 'street';
+  const m = T.data.map, pick = localStorage.getItem('hp-style');
+  const defKind = kindOf(m.defaultStyle, m.styles[m.defaultStyle]);
+  const sw = ['street', 'satellite', 'hybrid'].includes(pick) && m.styles[pick] ? pick : m.styles[m.defaultStyle] ? defKind : 'street';
+  if (sw !== 'street') return sw;
+  const street = localStorage.getItem('hp-street');
+  if (street && m.styles[street] && kindOf(street, m.styles[street]) === 'street') return street;
+  return m.styles[m.defaultStyle] && defKind === 'street' ? m.defaultStyle : 'street';
 }
+// the map's own light / dark: Auto follows the page (which follows the system unless picked)
+function mapLook() { const v = localStorage.getItem('hp-mapdark'); return v === 'light' || v === 'dark' ? v : 'auto'; }
+function mapIsDark() { const v = mapLook(); return v === 'auto' ? document.documentElement.dataset.theme === 'dark' : v === 'dark'; }
 function applyStyle() {
-  const st = currentStyle(), def = T.data.map.styles[st];
-  T.map.setLayers(def.layers, { maxZoom: def.maxZoom, kind: st });
-  document.querySelectorAll('.stylesw button').forEach(b => { b.classList.toggle('on', b.dataset.style === st); b.setAttribute('aria-pressed', String(b.dataset.style === st)); });
+  const st = currentStyle(), def = T.data.map.styles[st], kind = kindOf(st, def), dark = mapIsDark();
+  const layers = dark && def.dark?.layers?.length ? def.dark.layers : def.layers;
+  T.map.setLayers(layers, { maxZoom: def.maxZoom, kind, style: st, dark, tint: !(dark && def.dark?.layers?.length) && def.darkFilter !== false });
+  document.querySelectorAll('.stylesw button[data-style]').forEach(b => { const on = b.dataset.style === kind; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+}
+function renderMapMenu() {
+  const menu = $('.mapmenu'); if (!menu || !T.data) return;
+  const cur = currentStyle(), streets = streetStyles(), look = mapLook();
+  menu.innerHTML = `<div class="mm-label">Street map</div>${streets.map(s => `<button type="button" class="mm-opt${cur === s.id ? ' on' : ''}" data-street="${esc(s.id)}" aria-pressed="${cur === s.id}">${esc(s.name)}${s.id === 'street' && T.data.map.styles.street?.layers?.[0]?.id === 'osm' ? ' <span class="muted">OpenStreetMap</span>' : ''}</button>`).join('')}
+    ${streets.length < 2 && T.session.admin ? '<div class="mm-note">MapTiler Streets (light and dark) appears here with a free MapTiler key: Admin &gt; Map.</div>' : ''}
+    <div class="mm-label">Map colours</div><div class="mm-seg">${MAP_LOOKS.map(([k, n]) => `<button type="button" data-look="${k}" class="${look === k ? 'on' : ''}" aria-pressed="${look === k}">${n}</button>`).join('')}</div>
+    <div class="mm-note">Auto follows the page's light or dark look.</div>`;
+  menu.querySelectorAll('[data-street]').forEach(b => b.onclick = () => { localStorage.setItem('hp-street', b.dataset.street); localStorage.setItem('hp-style', 'street'); applyStyle(); drawMap(); renderMapMenu(); });
+  menu.querySelectorAll('[data-look]').forEach(b => b.onclick = () => { localStorage.setItem('hp-mapdark', b.dataset.look); applyStyle(); drawMap(); renderMapMenu(); });
 }
 
 async function refresh() {
   const d = await api.get('/api/map');
   T.data = d;
   applyStyle();
+  renderMapMenu();
   const badge = $('.demobadge');
   if (d.demo && !badge) $('#mapwrap').append(el('<div class="demobadge" title="Everyone and everything on this map is made up">DEMO - made-up family</div>'));
   else if (!d.demo && badge) badge.remove();
@@ -178,11 +213,11 @@ function drawMap() {
   }
   if (T.track && T.track.points.length > 1) {
     const p = d.people.find(x => x.id === T.track.person);
-    lines.push({ points: T.track.points.map(x => [x[0], x[1]]), color: p?.color || '#F07820' });
+    lines.push({ points: T.track.points.map(x => [x[0], x[1]]), color: mapColor(p?.color || '#F07820') });
   }
   for (const p of d.people) {
     if (!p.last) continue;
-    if (p.last.acc) circles.push({ lat: p.last.lat, lon: p.last.lon, radius: p.last.acc, cls: 'acc', color: p.color });
+    if (p.last.acc) circles.push({ lat: p.last.lat, lon: p.last.lon, radius: p.last.acc, cls: 'acc', color: mapColor(p.color) });
     const stale = d.now - p.last.tst * 1000 > 3 * 3600000;
     const pin = el(`<div class="pin${stale ? ' stale' : ''}" role="button" tabindex="0" aria-label="${esc(p.name)}"></div>`);
     pin.append(avatar(p));
@@ -192,6 +227,13 @@ function drawMap() {
     markers.push({ lat: p.last.lat, lon: p.last.lon, el: pin });
   }
   T.map.setOverlays({ circles, markers, lines });
+}
+
+// a person's colour on the map: on a dark map it is lifted a little, so a deep purple or blue still reads (1.3)
+function mapColor(hex) {
+  if (!T.map?.el.classList.contains('dark') || !/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const n = parseInt(hex.slice(1), 16), mix = c => Math.round(c + (255 - c) * 0.3);
+  return '#' + [n >> 16, (n >> 8) & 255, n & 255].map(c => mix(c).toString(16).padStart(2, '0')).join('');
 }
 
 async function loadTrack(id, date, quiet) {
@@ -224,6 +266,7 @@ function renderSide() {
   const d = T.data, side = $('#side');
   side.innerHTML = '';
   if (d.demo) side.append(el(`<div class="demobar"><b>Demo mode.</b> These people, Places and alerts are made up and move on their own, so you can try the map, the satellite view and the alerts before any phone is set up. ${T.session.admin ? 'Real people are hidden (not deleted) until you turn the demo off on the Admin page.' : ''}</div>`));
+  side.append(heroCard(d));
   side.append(el('<h2>Family</h2>'));
   if (!d.people.length) side.append(el(`<div class="empty">Nobody yet.${T.session.admin ? ' Add people on the Admin page.' : ''}</div>`));
   for (const p of d.people) {
@@ -253,6 +296,26 @@ function renderSide() {
     for (const a of d.feed.slice(0, 40)) ul.append(el(`<li><span class="dot ${esc(a.kind)}"></span><div><div>${esc(a.text)}</div><div class="when">${esc(ago(a.ts))}${a.pushed ? ' · sent' : ''}${a.wouldPush && !a.quiet ? ' · would be sent (demo)' : ''}${a.quiet ? ' · quiet hours, not sent' : ''}</div></div></li>`));
     side.append(ul);
   }
+}
+
+// the status card at the top of the family panel (1.3): avatars, one calm line, the facts behind it
+function heroCard(d) {
+  const meP = d.people.find(p => p.id === d.me);
+  const st = familyStatus({ people: d.people, feed: d.feed, now: d.now, me: d.me, mePaused: !!meP?.paused });
+  const card = el(`<section class="hero tone-${st.tone}" aria-live="polite"><div class="hero-avatars"></div>
+    <div class="hero-head">${esc(st.headline)}</div>
+    <div class="hero-sub">${esc([st.detail, st.updated ? 'updated ' + ago(st.updated) : ''].filter(Boolean).join(' · '))}</div></section>`);
+  const row = $('.hero-avatars', card);
+  for (const a of st.avatars.slice(0, 8)) {
+    const p = d.people.find(x => x.id === a.id);
+    const b = el(`<button type="button" class="hero-av${a.fresh ? ' fresh' : ''}" title="${esc(a.name)}${a.paused ? ' (paused)' : a.fresh ? ' (just updated)' : ''}" aria-label="${esc(a.name)}"></button>`);
+    b.append(avatar(p, a.paused || a.waiting ? 'off' : ''));
+    b.disabled = !p.last;
+    b.onclick = () => select(p.id);
+    row.append(b);
+  }
+  if (st.avatars.length > 8) row.append(el(`<span class="hero-more">+${st.avatars.length - 8}</span>`));
+  return card;
 }
 
 // ---- my own sharing
@@ -440,20 +503,21 @@ async function renderAdmin() {
   // map: styles, satellite source, keys, tile cache
   side.append(el('<h2>Map</h2>'));
   const sat = A.satellites.find(x => x.id === st.satellite) || A.satellites[0];
-  const mb = el(`<form class="box"><div class="rowf"><label class="field">New viewers see first<select name="mapStyle">${STYLES.map(([k, n]) => `<option value="${k}"${st.mapStyle === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+  const mb = el(`<form class="box"><div class="rowf"><label class="field">New viewers see first<select name="mapStyle">${[['street', 'Street (OpenStreetMap)'], ...(st.maptilerKeySet ? [['streets', 'MapTiler Streets']] : []), ['satellite', 'Satellite'], ['hybrid', 'Hybrid']].map(([k, n]) => `<option value="${k}"${st.mapStyle === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="field">Satellite source<select name="satellite">${A.satellites.map(x => `<option value="${x.id}"${x.id === st.satellite ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label></div>
     <p class="small muted" data-a="satnote"></p>
-    ${A.satellites.filter(x => x.key).map(x => `<div class="keyhelp" data-key="${x.id}"><label class="field">${esc(x.name.replace(/ \(.*\)$/, ''))} key ${st[x.key + 'Set'] ? '<span class="pill ok">set</span>' : ''}<input name="${x.key}" type="password" autocomplete="off" placeholder="${st[x.key + 'Set'] ? 'leave empty to keep' : 'paste the key'}"></label>
+    ${A.satellites.filter(x => x.key).map(x => `<div class="keyhelp" data-key="${x.id}"><label class="field">${x.id === 'maptiler' ? 'MapTiler (Streets and Satellite)' : esc(x.name.replace(/ \(.*\)$/, ''))} key${st[x.key + 'Set'] ? '<span class="pill ok">set</span>' : ''}<input name="${x.key}" type="password" autocomplete="off" placeholder="${st[x.key + 'Set'] ? 'leave empty to keep' : 'paste the key'}"></label>
+      ${x.id === 'maptiler' ? '<p class="small muted">The MapTiler key also adds <b>MapTiler Streets</b> (a light and a dark street map) to everyone&#39;s map menu - the satellite source can stay as it is.</p>' : ''}
       ${st[x.key + 'Set'] ? `<label class="check"><input type="checkbox" name="clear-${x.key}"> Remove this key</label>` : ''}
       <details class="small"><summary>How to get a free key</summary><ol>${x.help.map(h => `<li>${esc(h)}</li>`).join('')}</ol></details></div>`).join('')}
     <label class="check"><input type="checkbox" name="tileCache" ${st.tileCache !== false ? 'checked' : ''}> Keep map tiles on the server (OpenStreetMap, EOxCloudless, USGS: fewer requests to them, as their terms ask)</label>
     <div class="rowf"><label class="field">Tile cache size (MB)<input name="tileCacheMB" type="number" min="20" max="20000" value="${st.tileCacheMB}"></label></div>
-    <p class="small muted">The keyed sources (Esri, MapTiler) don't allow caching: those tiles go from each browser straight to the provider, with the key in the address - so restrict the key to your Places address. Keys stay on this server and are never shown again.</p>
+    <p class="small muted">Dark maps: MapTiler Streets has its own dark tiles; OpenStreetMap is tinted dark in the browser (no extra tiles). The keyed sources (Esri, MapTiler) don't allow caching: those tiles go from each browser straight to the provider, with the key in the address - so restrict the key to your Places address. Keys stay on this server and are never shown again.</p>
     <div class="actions"><button class="accent">Save map</button></div><div class="msg"></div></form>`);
   const satNote = () => {
     const x = A.satellites.find(y => y.id === mb.satellite.value);
     mb.querySelector('[data-a=satnote]').textContent = ({ eox: 'No key. Worldwide, about 10 m per pixel (streets, parks and fields - not single houses). Free for personal, non-commercial use with the credit shown on the map (CC BY-NC-SA 4.0).', usgs: 'No key. The 48 US states only, about 1 m per pixel. Public domain (US government).', esri: 'Sharp worldwide imagery. Needs a free ArcGIS Location Platform key (2 million tiles a month free).', maptiler: 'Sharp worldwide imagery. Needs a free MapTiler key (free plan: non-commercial, monthly limit).' })[x.id] + ' Credit: ' + x.attribution;
-    mb.querySelectorAll('[data-key]').forEach(k => k.classList.toggle('hidden', k.dataset.key !== x.id));
+    mb.querySelectorAll('[data-key]').forEach(k => k.classList.toggle('hidden', k.dataset.key !== x.id && k.dataset.key !== 'maptiler'));   // the MapTiler key also gives MapTiler Streets
   };
   mb.satellite.onchange = satNote; satNote();
   mb.onsubmit = async e => {

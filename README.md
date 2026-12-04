@@ -33,7 +33,8 @@ Tracking someone without their knowledge is wrong and in many places illegal. Do
   speed and "last seen"; tap a person for their **track** of the day (or an earlier day within the retention); **Places**
   drawn as circles. The map renderer is written for Hallow Places (pan, pinch, wheel, double-click zoom).
 - **Street, Satellite or Hybrid** - a switch on the map; the admin picks what new viewers see first. Street is
-  OpenStreetMap (or any tile server you set). Satellite needs **no key**: EOxCloudless 2024 (Sentinel-2, worldwide,
+  OpenStreetMap (or any tile server you set), or **MapTiler Streets** with a free MapTiler key (1.3); the map follows
+  light / dark (a dark street map at night) and the **status card** sums up the family in one line. Satellite needs **no key**: EOxCloudless 2024 (Sentinel-2, worldwide,
   about 10 m per pixel - streets and parks, not single houses; free for personal, non-commercial use with the credit
   shown) or USGS imagery (about 1 m, US only, public domain). For sharp imagery everywhere, paste a **free** Esri
   (ArcGIS Location Platform) or MapTiler key on the Admin page - the sign-up steps are right there. Hybrid adds place
@@ -142,12 +143,13 @@ is `DEMO=1` in `.env` or Admin > Demo mode, and stays off unless you turn it on.
 
 ![Demo mode, Hybrid view: a made-up family, Places and alerts (test tiles stand in for the imagery)](docs/demo-desktop-hybrid.png)
 
-Tests: `cd server && npm test` (98 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
+Tests: `cd server && npm test` (104 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
 GPS traces, the dwell time, exit circle and low-accuracy fixes, every alert rule, battery and critical battery, no
 update, schedules and holidays, quiet hours on chosen days and urgent rules, de-duplication, auth, retention and
 deletion, secretbox vectors, the QR encoder read back by an independent decoder, demo generation, the map styles,
 attribution and the tile cache against a fake provider, the HTTP API, the Android app's phone API, pause with an end,
-check-in, tiles with the phone token and app updates). `node test/integration.mjs` runs the server
+check-in, tiles with the phone token and app updates; 1.3: MapTiler Streets and dark maps, and the status card's
+rules). `node test/integration.mjs` runs the server
 with a fake OwnTracks phone replaying a made-up day, local stand-ins for Discord, ntfy and the street and satellite
 tiles, and muted headless Edge at phone and desktop sizes in light and dark (the style switch and its credits, demo
 mode); Edge is always killed afterwards and the run stops itself after 5 minutes. All places and positions in the tests
@@ -155,6 +157,15 @@ and pictures are made up (in the open Atlantic Ocean; the demo's in a public par
 
 ## What's new
 
+- **1.3** - **A nicer map.** A **family status card** at the top of the family panel: everyone's avatar (a soft pulse
+  for a phone that updated in the last few minutes) and one calm line from what the server knows - "Everyone's where
+  they should be", "Ava's phone battery is at 9%", the newest important alert, or "Sharing paused". **Dark maps**: the
+  map follows the page's light / dark look (or pick Light / Dark in the new map menu next to Street / Satellite /
+  Hybrid); OpenStreetMap is tinted to a calm night map with no extra tiles. **MapTiler Streets** (light and its own dark
+  tiles) joins the map menu when the admin has a free MapTiler key - not cached, like MapTiler Satellite. Markers, Place
+  circles and track lines got their own colours and an outline for dark maps. CARTO's basemaps were checked and are
+  not offered: they now need a key and may not be cached on a server (NAS-DEPLOY.md). Hallow Places for Android 1.3
+  shows the same card and dark map.
 - **1.2** - For **Hallow Places for Android**: a small API with the phone's own token (`/api/phone/family`, `feed`,
   `track`, `pause`, `checkin`, `hello`), **hide for an hour** (a pause that ends by itself; the Me page shows
   until when), **check-in** as a feed item and push ("Ava checked in at Home"), the **tile cache** for the app with the
@@ -181,6 +192,6 @@ and pictures are made up (in the open Atlantic Ocean; the demo's in a public par
 ## Credits
 
 OwnTracks is a separate open-source project (owntracks.org). Map data in the default tiles: (c) OpenStreetMap
-contributors. Satellite imagery: EOxCloudless 2024 by EOX IT Services GmbH (contains modified Copernicus Sentinel data
+contributors. MapTiler Streets (with your key): (c) MapTiler (c) OpenStreetMap contributors. Satellite imagery: EOxCloudless 2024 by EOX IT Services GmbH (contains modified Copernicus Sentinel data
 2024, CC BY-NC-SA 4.0); USGS The National Map orthoimagery (public domain); Esri World Imagery and MapTiler only with
 your own keys, under their terms.

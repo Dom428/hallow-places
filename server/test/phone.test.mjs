@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createServer } from '../server.js';
+import { createServer, VERSION } from '../server.js';
 import { encryptOwnTracks } from '../lib/secretbox.js';
 import { HOME, offset } from './helpers.mjs';
 
@@ -57,7 +57,7 @@ test('family: people (last position, battery), Places with their region ids, the
   const r = await call('GET', '/api/phone/family', { auth: 'ava:' + ava });
   assert.equal(r.status, 200);
   const f = r.json;
-  assert.equal(f.version, '1.2');
+  assert.equal(f.version, VERSION); assert.match(VERSION, /^1\.\d+$/);
   assert.equal(f.me.id, 'ava'); assert.equal(f.me.paused, false);
   const b = f.people.find(p => p.id === 'ben');
   assert.equal(b.last.batt, 64); assert.equal(b.name, 'Ben');

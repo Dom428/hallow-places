@@ -45,11 +45,15 @@ export class TileMap {
     else { this.setAttribution(); this.draw(); }
   }
   // a whole style; the tiles are replaced only when the layers really changed. kind: street | satellite | hybrid
-  setLayers(layers, { maxZoom, kind = 'street' } = {}) {
+  // (1.3) dark: the map is dark (markers, lines and labels get their dark-map colours); tint: these street tiles have no
+  // dark version of their own, so the browser tints them dark (no other tiles are asked for). style: the style's id.
+  setLayers(layers, { maxZoom, kind = 'street', style = kind, dark = false, tint = false } = {}) {
     const sig = JSON.stringify(layers.map(l => [l.url, l.tileSize, l.maxNative]));
     if (maxZoom) this.opts.maxZoom = maxZoom;
     this.el.classList.toggle('imagery', kind !== 'street');
-    this.el.dataset.style = kind;
+    this.el.classList.toggle('dark', !!dark);
+    this.el.classList.toggle('tinted', !!(dark && tint && kind === 'street'));
+    this.el.dataset.style = style;
     if (sig !== this.layerSig) {
       this.layerSig = sig;
       this.layers = layers.map((l, i) => ({ tileSize: 256, maxNative: this.opts.maxZoom, ...l, i }));
@@ -163,8 +167,11 @@ export class TileMap {
     }
     for (const li of this.lines) {
       if (li.points.length < 2) continue;
+      const pts = li.points.map(p => { const s = this.toScreen(p[0], p[1]); return s.x.toFixed(1) + ',' + s.y.toFixed(1); }).join(' ');
+      // (1.3) a casing under the line, so it reads on light streets, dark streets and photos alike
+      if (li.casing !== false) { const c = document.createElementNS(NS, 'polyline'); c.setAttribute('points', pts); c.setAttribute('class', 'tmap-casing'); parts.push(c); }
       const el = document.createElementNS(NS, 'polyline');
-      el.setAttribute('points', li.points.map(p => { const s = this.toScreen(p[0], p[1]); return s.x.toFixed(1) + ',' + s.y.toFixed(1); }).join(' '));
+      el.setAttribute('points', pts);
       el.setAttribute('class', li.cls || 'tmap-line'); if (li.color) el.setAttribute('stroke', li.color);
       parts.push(el);
     }

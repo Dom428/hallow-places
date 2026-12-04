@@ -155,3 +155,27 @@ test('cache: trimmed to the size limit, least recently used first', async () => 
     assert.ok(!fs.existsSync(old + '.json'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('1.3: MapTiler Streets with its own dark tiles only with the MapTiler key (direct, never cached); Street tints itself dark', () => {
+  const none = resolveStyles(S());
+  assert.deepEqual(Object.keys(none.styles), ['street', 'satellite', 'hybrid'], 'no key: the 1.2 styles, nothing new to ask for');
+  assert.equal(none.styles.street.darkFilter, true); assert.equal(none.styles.street.kind, 'street'); assert.equal(none.styles.street.dark, undefined);
+  assert.equal(none.styles.satellite.darkFilter, undefined, 'photos are never tinted');
+  assert.equal(resolveStyles(S({ mapStyle: 'streets' })).default, 'street', 'Streets asked for without a key: Street');
+  const mt = resolveStyles(S({ maptilerKey: 'mtkey123', mapStyle: 'streets' }));
+  assert.equal(mt.default, 'streets'); assert.equal(mt.satellite, 'eox', 'the satellite source stays as it is');
+  assert.deepEqual(Object.keys(mt.styles), ['street', 'satellite', 'hybrid', 'streets'], 'appended, so older apps see the same first three');
+  assert.deepEqual([mt.styles.streets.kind, mt.styles.streets.name], ['street', 'MapTiler Streets']);
+  assert.deepEqual(mt.styles.streets.layers.map(l => l.url), ['https://api.maptiler.com/maps/streets-v4/256/{z}/{x}/{y}.png?key=mtkey123']);
+  assert.deepEqual(mt.styles.streets.dark.layers.map(l => l.url), ['https://api.maptiler.com/maps/streets-v4-dark/256/{z}/{x}/{y}.png?key=mtkey123']);
+  for (const l of [...mt.styles.streets.layers, ...mt.styles.streets.dark.layers]) {
+    assert.equal(l.attribution, '© MapTiler © OpenStreetMap contributors'); assert.equal(l.attributionUrl, 'https://www.maptiler.com/copyright/');
+    assert.ok(!l.url.startsWith('/tiles/'), 'MapTiler tiles are never cached on the server');
+  }
+  assert.equal(PROVIDERS.maptilerStreets.cache, false); assert.equal(PROVIDERS.maptilerStreetsDark.cache, false);
+  assert.deepEqual(directOrigins(mt), ['https://api.maptiler.com']);
+  // tile addresses carry only the tile numbers and the key - never who is looking or where anyone is
+  for (const l of [...mt.styles.streets.layers, ...mt.styles.streets.dark.layers]) assert.deepEqual([...new URL(tileSrc(l.url, 5, 1, 2)).searchParams.keys()], ['key']);
+  // CARTO is not offered: its raster basemaps need a key and may not be proxied or cached (see the top of lib/tiles.js)
+  assert.ok(!Object.values(PROVIDERS).some(p => /cartocdn|carto\.com/.test(p.url)));
+});

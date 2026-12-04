@@ -19,7 +19,7 @@ import { encode as qrEncode, toSvg } from './lib/qr.js';
 import { PROVIDERS, SATELLITES, STYLES, KEY_HELP, resolveStyles, directOrigins, createTileCache } from './lib/tiles.js';
 import { createDemo } from './lib/demo.js';
 
-export const VERSION = '1.2';
+export const VERSION = '1.3';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COLORS = ['#F07820', '#7A5CC0', '#2E9E6A', '#2F7FD8', '#D8436A', '#B8901E', '#1E9EA8', '#8C6A4A'];
 const FROM_TUNNEL = ip => /^(127\.|::1$|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -69,7 +69,8 @@ export function createServer(opts = {}) {
 
   const notifier = createNotifier({ settings: S, log: m => log('push:', m) });
   const engine = createEngine({ state: store.state, cfg: () => C, now, onChange: store.saveState, deliver: a => notifier.send(a).catch(() => {}) });
-  const tileCache = createTileCache({ dir: cfg.dataDir, providers: { ...PROVIDERS, ...(opts.providers || {}) }, fetchImpl: opts.tileFetch || globalThis.fetch, now, log: m => log(m) });
+  const providers = { ...PROVIDERS, ...(opts.providers || {}) };   // tests point the providers at local stand-ins
+  const tileCache = createTileCache({ dir: cfg.dataDir, providers, fetchImpl: opts.tileFetch || globalThis.fetch, now, log: m => log(m) });
 
   // ---- demo mode: a made-up family in its own engine (lib/demo.js); never mixed with real data, never pushed
   let demo = null;
@@ -100,7 +101,7 @@ export function createServer(opts = {}) {
 
   // tiles the browser loads straight from a provider (custom street tiles, keyed satellite sources); the built-in
   // no-key sources come through this server's cache (/tiles/...), which is 'self'
-  const tileOrigin = () => directOrigins(resolveStyles(S())).join(' ');
+  const tileOrigin = () => directOrigins(resolveStyles(S(), { providers })).join(' ');
   function headers(type, extra = {}) {
     return {
       'Content-Type': type,
@@ -258,7 +259,7 @@ export function createServer(opts = {}) {
       return { id: p.id, name: p.name, tid: p.tid, color: p.color, paused: !!p.paused, pausedUntil: p.paused && p.pausedUntil ? p.pausedUntil : null, at: at ? at.name : null };
     };
     if (route === 'GET /api/phone/family') {
-      const st = resolveStyles(s);
+      const st = resolveStyles(s, { providers });
       return json(res, 200, {
         version: VERSION, me: meInfo(), timeZone: tz(), retentionDays: s.retentionDays, now: now(),
         people: C.people.map(publicPerson), places: C.places.map(x => ({ ...publicPlace(x), tst: x.tst })), feed: visibleFeed(60),
@@ -430,7 +431,7 @@ export function createServer(opts = {}) {
     const dw = demoWorld();
     if (who === 'demo' && !['GET /api/map', 'GET /api/track', 'GET /api/feed'].includes(route)) return fail(res, 403, 'demo: look only');
     if (route === 'GET /api/map') {
-      const st = resolveStyles(s);
+      const st = resolveStyles(s, { providers });
       const map = { styles: st.styles, defaultStyle: st.default, satellite: st.satellite, satelliteNote: st.note, maxZoom: s.maxZoom };
       if (dw) return json(res, 200, { me: who === 'admin' ? 'admin' : who === 'demo' ? 'demo' : me.id, demo: true, map, timeZone: tz(), retentionDays: s.retentionDays, ...dw.map(), now: now() });
       return json(res, 200, {
@@ -587,7 +588,7 @@ export function createServer(opts = {}) {
           if (list.length > 200 || list.some(x => !/^\d{4}-\d{2}-\d{2}$/.test(x) || Number.isNaN(Date.parse(x + 'T00:00:00Z')))) throw new Error('holidays: dates like 2026-12-24, separated by spaces or commas');
           n.holidays = [...new Set(list)].sort();
         }
-        if (body.mapStyle !== undefined) { if (!STYLES.includes(body.mapStyle)) throw new Error('map style: street, satellite or hybrid'); n.mapStyle = body.mapStyle; }
+        if (body.mapStyle !== undefined) { if (!STYLES.includes(body.mapStyle)) throw new Error('map style: street, MapTiler Streets, satellite or hybrid'); n.mapStyle = body.mapStyle; }
         if (body.esriKey !== undefined) n.esriKey = str(body.esriKey, 400).replace(/[^A-Za-z0-9._\-~]/g, '');
         if (body.maptilerKey !== undefined) n.maptilerKey = str(body.maptilerKey, 200).replace(/[^A-Za-z0-9._\-~]/g, '');
         if (body.satellite !== undefined) {
@@ -596,6 +597,8 @@ export function createServer(opts = {}) {
           if (k && !n[k]) throw new Error(`${PROVIDERS[body.satellite].name}: paste its key first`);
           n.satellite = body.satellite;
         }
+        // MapTiler Streets (1.3) needs the MapTiler key: asked for without one it's refused; removing the key goes back to Street
+        if (n.mapStyle === 'streets' && !n.maptilerKey) { if (body.mapStyle === 'streets') throw new Error('MapTiler Streets: paste the MapTiler key first'); n.mapStyle = 'street'; }
         if (body.tileCache !== undefined) n.tileCache = !!body.tileCache;
         if (body.demo !== undefined) n.demo = !!body.demo;
         if (body.discordWebhook !== undefined) { const t = str(body.discordWebhook, 500); if (t && !validUrl(t)) throw new Error('Discord webhook URL'); n.discordWebhook = t; }
@@ -624,7 +627,7 @@ export function createServer(opts = {}) {
   // ---- static files
   const PUB = path.join(HERE, 'public');
   const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-  const FILES = new Set(['index.html', 'app.js', 'map.js', 'app.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest']);
+  const FILES = new Set(['index.html', 'app.js', 'map.js', 'status.js', 'app.css', 'icon.svg', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest']);
 
   const server = http.createServer(async (req, res) => {
     let u;

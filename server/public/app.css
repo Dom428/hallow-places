@@ -108,25 +108,31 @@ form label input, form label select, .field input, .field select { margin-top: 4
 .tmap-tiles img.ok { opacity: 1; }
 .tmap-tiles img.bad { visibility: hidden; }
 .tmap-layer { position: absolute; inset: 0; }
-[data-theme="dark"] .tmap-tiles { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.88) saturate(.7); }
-/* satellite and hybrid are photos: never inverted for the dark theme, only a little dimmer */
-[data-theme="dark"] .tmap.imagery .tmap-tiles { filter: brightness(.9); }
-.tmap.imagery { background: #1d2a22; }
+/* (1.3) the map has its own light / dark look (Auto follows the page). Street tiles without a dark version of their own
+   (OpenStreetMap, custom) are tinted to a calm night map; MapTiler Streets brings its own dark tiles. */
+.tmap { --m-casing: rgba(255, 255, 255, .92); --m-place: #C25E10; --m-place-fill: rgba(240, 120, 32, .10); --m-label: #8A3F06; --m-label-bg: rgba(255, 255, 255, .86); --m-ring: rgba(30, 20, 40, .28); --m-tag: #FFFFFF; --m-tag-text: #1E1A26; }
+.tmap.dark { background: #15131B; --m-casing: rgba(10, 8, 16, .85); --m-place: #FFA45C; --m-place-fill: rgba(255, 150, 70, .10); --m-label: #FFC08A; --m-label-bg: rgba(18, 15, 24, .82); --m-ring: rgba(0, 0, 0, .6); --m-tag: #221D2B; --m-tag-text: #ECE8F4; }
+.tmap.tinted .tmap-tiles { filter: invert(1) hue-rotate(180deg) brightness(.88) contrast(.92) saturate(.38) sepia(.08); }
+/* satellite and hybrid are photos: never inverted for a dark map, only a little dimmer */
+.tmap.dark.imagery .tmap-tiles { filter: brightness(.88); }
+.tmap.imagery { background: #1d2a22; --m-casing: rgba(10, 8, 16, .7); --m-place: #FFB070; --m-label: #FFFFFF; --m-label-bg: rgba(18, 15, 24, .72); }
 .tmap-svg { position: absolute; inset: 0; pointer-events: none; }
 .tmap-svg .acc { fill-opacity: .14; stroke-opacity: .55; stroke-width: 1.5; }
-.tmap-svg .place { fill: var(--accent); fill-opacity: .08; stroke: var(--accent-text); stroke-width: 2; stroke-dasharray: 6 5; }
-.tmap-svg .tmap-line { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-opacity: .85; }
+.tmap-svg .place { fill: var(--m-place-fill); stroke: var(--m-place); stroke-width: 2; stroke-dasharray: 6 5; }
+.tmap-svg .tmap-casing { fill: none; stroke: var(--m-casing); stroke-width: 7.5; stroke-linecap: round; stroke-linejoin: round; }
+.tmap-svg .tmap-line { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-opacity: .95; }
+.tmap.dark .tmap-svg .acc { fill-opacity: .18; stroke-opacity: .75; }
 .tmap-svg .trackpt { fill: var(--panel); stroke-width: 2; }
 .tmap-zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; z-index: 4; }
 .tmap-zoom button { width: 38px; height: 38px; padding: 0; font-size: 20px; background: var(--panel); box-shadow: var(--shadow); }
 .tmap-attr { position: absolute; right: 0; bottom: 0; font-size: 11px; background: color-mix(in srgb, var(--panel) 85%, transparent); padding: 1px 6px; border-top-left-radius: 6px; z-index: 4; color: var(--muted); }
 .tmap-attr a { color: var(--muted); }
 .pin { position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; }
-.pin .avatar { position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .45); }
+.pin .avatar { position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; border: 3px solid #fff; box-shadow: 0 0 0 1.5px var(--m-ring), 0 2px 8px rgba(0, 0, 0, .45); }
 .pin.stale .avatar { opacity: .7; }
-.pin .tag { position: absolute; left: 24px; top: -11px; background: var(--panel); color: var(--text); border: 1px solid var(--line); font-size: 12px; padding: 1px 7px; border-radius: 10px; white-space: nowrap; box-shadow: var(--shadow); }
+.pin .tag { position: absolute; left: 24px; top: -11px; background: var(--m-tag); color: var(--m-tag-text); font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; white-space: nowrap; box-shadow: 0 1px 6px rgba(0, 0, 0, .3); }
 .plabel { position: absolute; left: 0; top: 0; }
-.plabel span { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 600; color: var(--accent-text); background: color-mix(in srgb, var(--panel) 80%, transparent); padding: 0 6px; border-radius: 8px; white-space: nowrap; }
+.plabel span { position: absolute; transform: translate(-50%, -50%); font-size: 12px; font-weight: 600; color: var(--m-label); background: var(--m-label-bg); padding: 0 6px; border-radius: 8px; white-space: nowrap; }
 
 /* me / admin */
 .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
@@ -160,6 +166,41 @@ form label input, form label select, .field input, .field select { margin-top: 4
 .stylesw { position: absolute; left: 10px; top: 10px; z-index: 4; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 2px; }
 .stylesw button { border: 0; background: transparent; padding: 5px 10px; font-size: 13px; border-radius: 8px; }
 .stylesw button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+/* (1.3) the map menu: which street map, and the map's own light / dark */
+.stylesw .mapmenubtn { padding: 5px 8px; line-height: 0; color: var(--muted); margin-left: 2px; }
+.stylesw .mapmenubtn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.stylesw .mapmenubtn[aria-expanded="true"] { background: var(--hi); color: var(--text); }
+.mapmenu { position: absolute; left: 10px; top: 52px; z-index: 6; width: 244px; background: var(--panel); border-radius: 10px; box-shadow: var(--shadow); padding: 8px; }
+.mapmenu .mm-label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; margin: 4px 6px 4px; }
+.mapmenu .mm-label + .mm-label, .mapmenu .mm-opt + .mm-label, .mapmenu .mm-note + .mm-label { margin-top: 10px; }
+.mapmenu .mm-opt { display: flex; width: 100%; gap: 6px; align-items: baseline; background: transparent; border: 0; padding: 6px 8px; font-size: 13.5px; text-align: left; border-radius: 6px; }
+.mapmenu .mm-opt:hover { background: var(--hi); }
+.mapmenu .mm-opt.on { color: var(--accent-text); font-weight: 600; }
+.mapmenu .mm-opt.on::before { content: "✓"; }
+.mapmenu .mm-opt .muted { font-size: 12px; font-weight: 400; }
+.mapmenu .mm-seg { display: flex; background: var(--hi); border-radius: 8px; padding: 2px; margin: 0 4px; }
+.mapmenu .mm-seg button { flex: 1; border: 0; background: transparent; padding: 4px 6px; font-size: 13px; border-radius: 6px; }
+.mapmenu .mm-seg button.on { background: var(--panel); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.mapmenu .mm-note { font-size: 11.5px; color: var(--muted); margin: 6px 6px 2px; }
+
+/* (1.3) the family status card: a dotted map pattern, the avatars (a soft pulse for a fresh update), one calm line */
+.hero { position: relative; overflow: hidden; background: var(--panel); border-radius: 12px; padding: 14px 16px 13px; margin: 2px 0 14px;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 30%, transparent) 1.2px, transparent 1.6px); background-size: 11px 11px; background-position: 4px 4px; }
+.hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, var(--panel) 30%, color-mix(in srgb, var(--panel) 55%, transparent) 75%, transparent); pointer-events: none; }
+.hero > * { position: relative; }
+.hero-avatars { display: flex; align-items: center; margin-bottom: 10px; padding-left: 4px; }
+.hero-av { position: relative; padding: 0; border: 0; background: none; border-radius: 50%; margin-left: -6px; line-height: 0; }
+.hero-av:hover { border: 0; }
+.hero-av .avatar { width: 34px; height: 34px; font-size: 12.5px; border: 2px solid var(--panel); box-shadow: none; }
+.hero-av.fresh::after { content: ""; position: absolute; inset: -1px; border-radius: 50%; border: 2px solid var(--green); animation: hp-pulse 2.4s ease-out infinite; pointer-events: none; }
+@keyframes hp-pulse { 0% { transform: scale(1); opacity: .7; } 70% { transform: scale(1.35); opacity: 0; } 100% { transform: scale(1.35); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hero-av.fresh::after { animation: none; opacity: .6; } }
+.hero-more { font-size: 12px; color: var(--muted); margin-left: 6px; }
+.hero-head { font-size: 17px; font-weight: 600; line-height: 1.3; }
+.hero.tone-ok .hero-head { color: var(--green); }
+.hero.tone-warn .hero-head { color: var(--amber); }
+.hero.tone-paused .hero-head { color: var(--amber); }
+.hero-sub { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
 .demobadge { position: absolute; left: 10px; bottom: 26px; z-index: 4; background: var(--amber); color: #1a1204; font-weight: 700; font-size: 12.5px; padding: 3px 10px; border-radius: 12px; box-shadow: var(--shadow); letter-spacing: .03em; }
 .top .demotag { background: var(--amber); color: #1a1204; font-weight: 700; font-size: 12px; padding: 2px 9px; border-radius: 10px; }
 .demobar { background: color-mix(in srgb, var(--amber) 18%, var(--panel)); border: 1px solid var(--amber); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 13.5px; }

@@ -67,7 +67,8 @@ function png(w, h, rgb) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
 }
 const hash = (a, b) => { let x = Math.imul(a, 374761393) ^ Math.imul(b, 668265263); x = Math.imul(x ^ (x >>> 13), 1274126177); return (x ^ (x >>> 16)) >>> 0; };
-function tile(z, tx, ty) {
+function tile(z, tx, ty) { return png(256, 256, tileRGB(z, tx, ty)); }
+function tileRGB(z, tx, ty) {
   const rgb = Buffer.alloc(256 * 256 * 3), s = 2 ** (17 - z);
   const lake = { x: (PARK.lon + 180) / 360 * 2 ** 17 * 256 + 500, y: 0 };
   { const la = PARK.lat * Math.PI / 180; lake.y = (1 - Math.log(Math.tan(la) + 1 / Math.cos(la)) / Math.PI) / 2 * 2 ** 17 * 256 + 380; }
@@ -87,8 +88,25 @@ function tile(z, tx, ty) {
     }
     rgb[(py * 256 + px) * 3] = c[0]; rgb[(py * 256 + px) * 3 + 1] = c[1]; rgb[(py * 256 + px) * 3 + 2] = c[2];
   }
+  return rgb;
+}
+// (1.3) made-up "MapTiler Streets" stand-ins: the light street tile again, and a night version in Dark-Matter-like
+// colours - served here, so no MapTiler server is ever asked; the made-up key must arrive in the address and nothing else
+function darkTile(z, tx, ty) {
+  const light = tileRGB(z, tx, ty), rgb = Buffer.alloc(light.length);
+  for (let i = 0; i < light.length; i += 3) {
+    const [r, g] = [light[i], light[i + 1]];
+    let c = [30, 32, 40];                                   // land
+    if (r === 170 && g === 211) c = [22, 28, 38];           // water
+    else if (r === 205 && g === 230) c = [33, 41, 38];      // parks
+    else if (r === 226 && g === 220) c = [38, 38, 46];      // blocks
+    else if (r === 255 && g === 255) c = [62, 64, 76];      // streets
+    else if (r === 248 && g === 214) c = [92, 86, 78];      // main roads
+    rgb[i] = c[0]; rgb[i + 1] = c[1]; rgb[i + 2] = c[2];
+  }
   return png(256, 256, rgb);
 }
+const mtKeysSeen = new Set();
 const tileCache = new Map();
 // made-up "satellite" imagery (greens, browns, grey roads, a dark lake) and a transparent labels layer for Hybrid
 function pngRGBA(w, h, rgba) {
@@ -123,6 +141,12 @@ function labelTile(z, tx, ty) {
   return pngRGBA(256, 256, rgba);
 }
 const tiles = await standIn((req, res) => {
+  const mt = /^\/(mts|mtd)\/(\d+)\/(\d+)\/(\d+)\.png\?key=([^&]+)$/.exec(req.url);
+  if (mt) {
+    mtKeysSeen.add(decodeURIComponent(mt[5]));
+    let b = tileCache.get(req.url); if (!b) { b = mt[1] === 'mtd' ? darkTile(+mt[2], +mt[3], +mt[4]) : tile(+mt[2], +mt[3], +mt[4]); tileCache.set(req.url, b); }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=3600' }); return res.end(b);
+  }
   const sm = /^\/(sat|lab)\/(\d+)\/(\d+)\/(\d+)$/.exec(req.url);   // WMTS order like EOX: z / row (y) / column (x)
   if (sm) {
     let b = tileCache.get(req.url); if (!b) { b = sm[1] === 'sat' ? satTile(+sm[2], +sm[4], +sm[3]) : labelTile(+sm[2], +sm[4], +sm[3]); tileCache.set(req.url, b); }
@@ -142,7 +166,8 @@ const logLines = [];
 const realLog = console.log;
 console.log = (...a) => { const s = a.join(' '); if (/^\d{4}-\d{2}-\d{2}T/.test(s)) logLines.push(s); else realLog(...a); };
 // the satellite sources point at the stand-in, so the real EOX servers are never asked
-const STAND_PROVIDERS = { eox: { ...PROVIDERS.eox, url: tiles.url + '/sat/{z}/{y}/{x}' }, eoxLabels: { ...PROVIDERS.eoxLabels, url: tiles.url + '/lab/{z}/{y}/{x}' }, osm: { ...PROVIDERS.osm, url: tiles.url + '/{z}/{x}/{y}.png' } };
+const STAND_PROVIDERS = { eox: { ...PROVIDERS.eox, url: tiles.url + '/sat/{z}/{y}/{x}' }, eoxLabels: { ...PROVIDERS.eoxLabels, url: tiles.url + '/lab/{z}/{y}/{x}' }, osm: { ...PROVIDERS.osm, url: tiles.url + '/{z}/{x}/{y}.png' },
+  maptilerStreets: { ...PROVIDERS.maptilerStreets, url: tiles.url + '/mts/{z}/{x}/{y}.png?key={key}' }, maptilerStreetsDark: { ...PROVIDERS.maptilerStreetsDark, url: tiles.url + '/mtd/{z}/{x}/{y}.png?key={key}' } };
 const app = createServer({ dataDir: DATA, adminPassword: 'integration-admin-pw', now: () => now, tickMs: 3600000, log: true, providers: STAND_PROVIDERS });
 const BASE = `http://127.0.0.1:${await app.listen(0, '127.0.0.1')}`;
 console.log = (...a) => { const s = a.join(' '); if (/^\d{4}-\d{2}-\d{2}T/.test(s)) logLines.push(s); else realLog(...a); };
@@ -177,7 +202,7 @@ await step('admin sets up the family, Places, rules and the stand-in alert chann
     { type: 'stationary', person: '*', hours: 3 },
   ];
   for (const r of rules) assert.equal((await call('POST', '/api/admin/rule', { cookie: admin, body: r })).status, 200);
-  const s = await call('POST', '/api/admin/settings', { cookie: admin, body: { discordWebhook: WEBHOOK, ntfyServer: ntfy.url, ntfyTopic: 'hallow-family-standin', ntfyToken: 'tk_standin_secret', tileUrl: tiles.url + '/{z}/{x}/{y}.png', tileAttribution: 'Made-up test tiles', tileAttributionUrl: '', timeZone: 'UTC', publicUrl: BASE } });
+  const s = await call('POST', '/api/admin/settings', { cookie: admin, body: { discordWebhook: WEBHOOK, ntfyServer: ntfy.url, ntfyTopic: 'hallow-family-standin', ntfyToken: 'tk_standin_secret', maptilerKey: 'standin-maptiler-key', tileUrl: tiles.url + '/{z}/{x}/{y}.png', tileAttribution: 'Made-up test tiles', tileAttributionUrl: '', timeZone: 'UTC', publicUrl: BASE } });
   assert.equal(s.status, 200, s.text);
   const t = await call('POST', '/api/admin/test-push', { cookie: admin });
   assert.deepEqual(t.json, { discord: true, ntfy: true });
@@ -348,13 +373,40 @@ else await step('the map page in headless Edge: phone and desktop, light and dar
         await until(() => c.evaluate('document.querySelector(".tmap").dataset.style === "street" && [...document.querySelectorAll(".tmap-tiles img")].every(i => i.complete)'), 15000, 'street again');
       }
       assert.equal(await c.evaluate('document.documentElement.dataset.theme'), theme);
+      // (1.3) the map follows the page: dark -> a dark map (the street tiles tinted, no other tiles asked for)
+      assert.equal(await c.evaluate('document.querySelector(".tmap").classList.contains("dark")'), theme === 'dark');
+      assert.equal(await c.evaluate('document.querySelector(".tmap").classList.contains("tinted")'), theme === 'dark');
+      // the status card: everyone's avatar and one line, from what the server knows
+      assert.equal(await c.evaluate('document.querySelectorAll(".hero .hero-av").length'), 4);
+      assert.ok((await c.evaluate('document.querySelector(".hero .hero-head").innerText')).length > 5);
+      assert.match(await c.evaluate('document.querySelector(".hero .hero-sub").innerText'), /sharing/);
       assert.equal(await c.evaluate('document.querySelectorAll(".pin").length'), 3, 'Mia, Leo and Ava on the map (Sam paused)');
       assert.equal(await c.evaluate('document.querySelectorAll(".tmap-svg circle.place").length'), 4);
       await c.evaluate('document.querySelector(".person").click(); true');
-      await until(() => c.evaluate('document.querySelectorAll(".tmap-svg polyline").length === 1'), 5000, 'track drawn');
+      await until(() => c.evaluate('document.querySelectorAll(".tmap-svg polyline.tmap-line").length === 1 && document.querySelectorAll(".tmap-svg polyline.tmap-casing").length === 1'), 5000, 'track drawn');
       await until(() => c.evaluate('[...document.querySelectorAll(".tmap-tiles img")].every(i => i.complete)'), 15000, 'tiles after fit');
       await shot(`map-${size}-${theme}`);
+      // (1.3) MapTiler Streets (stand-in tiles) from the map menu: its own dark tiles on a dark map, its light ones on a light map
+      await c.evaluate('document.querySelector(".mapmenubtn").click(); true');
+      await until(() => c.evaluate('!document.querySelector(".mapmenu").classList.contains("hidden") && !!document.querySelector(".mapmenu [data-street=streets]")'), 5000, 'map menu');
+      if (size === 'desktop') await shot(`mapmenu-${size}-${theme}`);
+      await c.evaluate('document.querySelector(".mapmenu [data-street=streets]").click(); document.body.click(); true');
+      const want = theme === 'dark' ? '/mtd/' : '/mts/';
+      await until(() => c.evaluate(`document.querySelector(".tmap").dataset.style === "streets" && [...document.querySelectorAll(".tmap-tiles img")].length > 0 && [...document.querySelectorAll(".tmap-tiles img")].every(i => i.complete && i.naturalWidth > 0 && i.src.includes("${want}"))`), 15000, 'MapTiler Streets stand-in tiles');
+      assert.equal(await c.evaluate('document.querySelector(".tmap").classList.contains("tinted")'), false, 'its own dark tiles: no tint');
+      assert.match(await c.evaluate('document.querySelector(".tmap-attr").innerText'), /© MapTiler © OpenStreetMap contributors/);
+      await shot(`map-${size}-${theme}-streets`);
+      if (theme === 'dark') {
+        // Map colours: Light on a dark page, then back to Auto
+        await c.evaluate('document.querySelector(".mapmenubtn").click(); document.querySelector(".mapmenu [data-look=light]").click(); true');
+        await until(() => c.evaluate('[...document.querySelectorAll(".tmap-tiles img")].length > 0 && [...document.querySelectorAll(".tmap-tiles img")].every(i => i.complete && i.src.includes("/mts/"))'), 15000, 'a light map on a dark page');
+        assert.equal(await c.evaluate('document.querySelector(".tmap").classList.contains("dark")'), false);
+        await c.evaluate('document.querySelector(".mapmenu [data-look=auto]").click(); true');
+        assert.equal(await c.evaluate('document.querySelector(".tmap").classList.contains("dark")'), true);
+      }
+      await c.evaluate('localStorage.setItem("hp-street", "street"); document.body.click(); true');   // Street again for the next round
     }
+    assert.deepEqual([...mtKeysSeen], ['standin-maptiler-key'], 'the made-up key, and only in the tile address');
     await open('mia', '/me', 'phone', 'dark');
     await until(() => c.evaluate('!!document.querySelector("#pause")'), 5000, 'me page');
     assert.match(await c.evaluate('document.querySelector("#side").innerText'), /Who can see it[\s\S]*Leo[\s\S]*Ava/);
@@ -430,7 +482,7 @@ if (EDGE) await step('demo mode in headless Edge: sign-in page offers the demo, 
         const pos = () => c.evaluate('JSON.stringify(window.__places.data.people.map(p => p.last && p.last.tst))');
         const before = await pos();
         await c.evaluate('document.querySelector(".person").click(); true');
-        await until(() => c.evaluate('document.querySelectorAll(".tmap-svg polyline").length === 1'), 5000, 'demo track');
+        await until(() => c.evaluate('document.querySelectorAll(".tmap-svg polyline.tmap-line").length === 1 && document.querySelectorAll(".tmap-svg polyline.tmap-casing").length === 1'), 5000, 'demo track');
         // the page refreshes every 15 s; walkers report every 20 s, people standing still once a minute
         await until(async () => (await pos()) !== before, 75000, 'the made-up family moves');
         await until(() => c.evaluate('[...document.querySelectorAll(".tmap-tiles img")].every(i => i.complete)'), 15000, 'tiles after moving');

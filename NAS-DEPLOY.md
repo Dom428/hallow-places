@@ -146,6 +146,12 @@ in the corner, as their terms require.
 | **USGS imagery** | none | About 1 m per pixel, **the 48 US states only** | Public domain (US government); credit "USGS The National Map" |
 | **Esri World Imagery** | free ArcGIS Location Platform key | Sharp imagery worldwide | Free tier 2 million basemap tiles a month; with pay-as-you-go left off, Esri stops serving instead of billing. No caching allowed |
 | **MapTiler Satellite / Hybrid** | free MapTiler key | Sharp imagery worldwide, own hybrid labels | Free plan: non-commercial use with a monthly limit. No caching allowed |
+| **MapTiler Streets** (1.3, in the map menu) | the same MapTiler key | A clearer street map with its own **dark** version (Streets / Streets Dark) | As MapTiler Satellite; credit "(c) MapTiler (c) OpenStreetMap contributors". No caching allowed |
+| ~~CARTO Voyager / Dark Matter~~ | - | Not offered | Checked 3 December 2026 ([basemap terms](https://carto.com/legal/basemap-terms/), [FAQ](https://docs.carto.com/faqs/carto-basemaps)): raster basemaps now need a CARTO API key (keyless raster tiles stopped on 25 September 2026) and may not be proxied or cached on a server |
+
+**Dark maps (1.3)**: the map follows the page's light or dark look (the map menu next to Street / Satellite / Hybrid can
+set it to Light or Dark instead). MapTiler Streets switches to its own dark tiles; OpenStreetMap is tinted dark in the
+browser and in the app - no extra tiles and no other provider. Satellite and Hybrid stay photos.
 
 **Getting a key** (only for Esri or MapTiler - the Admin page shows these steps next to the key field):
 
@@ -153,7 +159,10 @@ in the corner, as their terms require.
   Content > New item > Developer credentials > **API key credentials** > privilege *Basemaps > Static basemap tiles*
   only > Referrers: your Places address > create, copy the key > paste it in Admin > Map and pick *Esri World Imagery*.
 - *MapTiler*: create a free account at [cloud.maptiler.com](https://cloud.maptiler.com) > Account > Keys > create (or
-  copy) a key > Allowed HTTP origins: your Places address > paste it in Admin > Map and pick *MapTiler Satellite*.
+  copy) a key > Allowed HTTP origins: your Places address > paste it in Admin > Map. MapTiler Streets then shows up in everyone's map menu;
+  pick *MapTiler Satellite* as the satellite source too if you like. The Hallow Places app for Android asks for keyed
+  tiles without a browser origin, so with "Allowed HTTP origins" set, the phone's MapTiler maps stay empty - pick
+  Street on the phone (it is tinted dark there too).
 
 Keys are write-only on the Admin page and never in this repository or the release. A keyed source's tiles go straight
 from each signed-in browser to the provider with the key in the tile address (that is how those services work), which
