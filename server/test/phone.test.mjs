@@ -64,7 +64,7 @@ test('family: people (last position, battery), Places with their region ids, the
   assert.equal(f.places[0].name, 'Home'); assert.ok(f.places[0].tst > 1e9, 'tst = the OwnTracks region id (wtst)');
   assert.ok(Array.isArray(f.feed));
   assert.equal(f.map.styles.street.layers[0].url, '/tiles/osm/{z}/{x}/{y}');
-  assert.deepEqual(f.features, { pauseFor: true, checkin: true, track: true, tiles: true, sos: false });
+  assert.deepEqual(f.features, { pauseFor: true, checkin: true, track: true, tiles: true, sos: false, ring: true, summary: true });
   assert.ok(f.sharing.shared.length > 3 && f.sharing.viewers !== undefined, "the Me page's what-is-shared list");
   assert.ok(!JSON.stringify(f).includes('encryptionKey') && !JSON.stringify(f).includes('tokenHash') && !JSON.stringify(f).includes('passwordHash'));
 });

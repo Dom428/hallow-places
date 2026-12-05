@@ -1,0 +1,73 @@
+{
+  "about": "Hallow Places 1.4 <-> Hallow Places for Android 1.4: the ring messages. Made-up people and times. Both repos keep this same file; their tests check it against their own code.",
+  "ring": {
+    "format": 1,
+    "id": "rg-0123456789ab",
+    "from": "ben",
+    "fromName": "Ben",
+    "to": "ava",
+    "ts": 1795370400000,
+    "expires": 1795370700000,
+    "seconds": 30
+  },
+  "pubCmd": {
+    "_type": "cmd",
+    "action": "hallowRing",
+    "ring": {
+      "format": 1,
+      "id": "rg-0123456789ab",
+      "from": "ben",
+      "fromName": "Ben",
+      "to": "ava",
+      "ts": 1795370400000,
+      "expires": 1795370700000,
+      "seconds": 30
+    }
+  },
+  "send": {
+    "to": "ava"
+  },
+  "sent": [
+    {
+      "ok": true,
+      "ring": {
+        "id": "rg-0123456789ab",
+        "to": "ava",
+        "toName": "Ava",
+        "status": "rang",
+        "expires": 1795370700000,
+        "text": "Rang"
+      }
+    },
+    {
+      "ok": true,
+      "ring": {
+        "id": "rg-0123456789ab",
+        "to": "ava",
+        "toName": "Ava",
+        "status": "waiting",
+        "expires": 1795370700000,
+        "text": "Will ring when the phone next checks in (until 18:05)"
+      }
+    }
+  ],
+  "ack": [
+    {
+      "id": "rg-0123456789ab",
+      "state": "rang"
+    },
+    {
+      "id": "rg-0123456789ab",
+      "state": "stopped"
+    },
+    {
+      "id": "rg-0123456789ab",
+      "state": "refused"
+    }
+  ],
+  "hello": {
+    "name": "Made-up phone",
+    "app": "Hallow Places for Android 1.4",
+    "ring": true
+  }
+}

@@ -40,6 +40,19 @@ Tracking someone without their knowledge is wrong and in many places illegal. Do
   (ArcGIS Location Platform) or MapTiler key on the Admin page - the sign-up steps are right there. Hybrid adds place
   names and roads. Every map shows its sources' credits; the no-key tiles are **cached on the server** within each
   provider's terms (details and terms in [NAS-DEPLOY.md](NAS-DEPLOY.md#map-tiles-street-satellite-hybrid)).
+- **Find my phone** (1.4) - **Ring** on a family member's card (the web map or Hallow Places for Android 1.4) makes
+  their phone play a loud alarm sound for up to 30 s - on Android's alarm stream, so it sounds even on silent - with a
+  full-screen notice saying who rang and a Stop button. Only members of the family can ring (not the admin account),
+  once a minute per person, never someone who has paused sharing. The ring goes over the channel the phone already
+  uses for updates (its feed / family checks and the replies to its positions) - no Firebase, no Google push. If the
+  phone answers within a few seconds you see "Rang"; otherwise "Will ring when the phone next checks in (until 18:05)",
+  and the ring expires after 5 minutes. Each phone has **Let family ring this phone** (on by default). Every ring and
+  how it went is in the family's activity.
+- **Weekly family summary** (1.4) - every Sunday at 18:00 (the admin can pick another day and time, or turn it off) the
+  server sums up the past seven days from the history it already keeps: time at each saved Place, distance travelled,
+  alerts and low-battery times for everyone. Times when someone paused sharing show as **paused** - never guessed - and
+  someone paused right now shows nothing. Shown on the web page ("This week") and as a notification on the phones.
+  It never reaches back further than the history retention.
 - **Demo mode** - a made-up family moving along made-up routes, with made-up Places and alerts, clearly labelled
   DEMO, so you can see everything before any phone is set up. It runs in memory, is never saved or pushed, never mixes
   with real people, and is off unless you turn it on (`DEMO=1` or Admin > Demo mode). See [Try it](#try-it-now-demo-mode).
@@ -143,20 +156,33 @@ is `DEMO=1` in `.env` or Admin > Demo mode, and stays off unless you turn it on.
 
 ![Demo mode, Hybrid view: a made-up family, Places and alerts (test tiles stand in for the imagery)](docs/demo-desktop-hybrid.png)
 
-Tests: `cd server && npm test` (104 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
+Tests: `cd server && npm test` (122 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
 GPS traces, the dwell time, exit circle and low-accuracy fixes, every alert rule, battery and critical battery, no
 update, schedules and holidays, quiet hours on chosen days and urgent rules, de-duplication, auth, retention and
 deletion, secretbox vectors, the QR encoder read back by an independent decoder, demo generation, the map styles,
 attribution and the tile cache against a fake provider, the HTTP API, the Android app's phone API, pause with an end,
 check-in, tiles with the phone token and app updates; 1.3: MapTiler Streets and dark maps, and the status card's
-rules). `node test/integration.mjs` runs the server
+rules; 1.4: ringing - who may ring, the rate limit, delivery over the feed and /pub, the acks, expiry - and the weekly
+summary - time at Places, distance, alerts, low batteries, paused times, retention, the schedule - plus the contract
+files `test/contract/ring.json` and `summary.json` that Hallow Places for Android's tests check too). `node test/integration.mjs` runs the server
 with a fake OwnTracks phone replaying a made-up day, local stand-ins for Discord, ntfy and the street and satellite
 tiles, and muted headless Edge at phone and desktop sizes in light and dark (the style switch and its credits, demo
-mode); Edge is always killed afterwards and the run stops itself after 5 minutes. All places and positions in the tests
+mode; 1.4: a ring from one family member to another's phone and the weekly summary card); Edge is always killed afterwards and the run stops itself after 5 minutes. All places and positions in the tests
 and pictures are made up (in the open Atlantic Ocean; the demo's in a public park).
 
 ## What's new
 
+- **1.4** - **Find my phone and a weekly family summary.** **Ring** on a family member's card (web map or Hallow Places
+  for Android 1.4) plays a loud alarm-stream sound on their phone for up to 30 s, even on silent, with a full-screen
+  notice saying who rang and a Stop button. It travels over the channel the phone already uses (no Firebase, no Google
+  push): "Rang" when the phone answers, otherwise "Will ring when the phone next checks in" for 5 minutes. Family
+  members only, once a minute, never someone who paused sharing; each phone can turn it off ("Let family ring this
+  phone"); every ring is in the activity. The **weekly family summary** (Sunday 18:00 by default; Admin > Settings
+  changes the day or turns it off): Places and time there, distance travelled, alerts and low-battery times per person,
+  from the existing history and within its retention - paused times show as paused, never guessed. On the web page and
+  as a phone notification.
+
+  ![The weekly family summary on the web page (made-up family)](docs/summary-desktop-light.png)
 - **1.3** - **A nicer map.** A **family status card** at the top of the family panel: everyone's avatar (a soft pulse
   for a phone that updated in the last few minutes) and one calm line from what the server knows - "Everyone's where
   they should be", "Ava's phone battery is at 9%", the newest important alert, or "Sharing paused". **Dark maps**: the

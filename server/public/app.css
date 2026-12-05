@@ -209,3 +209,13 @@ form label input, form label select, .field input, .field select { margin-top: 4
 .card .demo { width: 100%; margin-top: 10px; }
 .subhead { margin-top: 8px; }
 .field select { display: block; width: 100%; max-width: 100%; }
+
+/* 1.4: Ring and the weekly summary */
+.ringrow button { display: inline-flex; align-items: center; gap: 6px; }
+.ringrow button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ringrow .ok { color: var(--green); }
+.feed .dot.ring { background: var(--accent); opacity: .8; }
+.weekcard .small { margin-top: 4px; }
+.weekp { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.weekp:first-of-type { border-top: 0; }
+.weekp .grow { flex: 1; min-width: 0; }

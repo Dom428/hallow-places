@@ -10,6 +10,7 @@ const ICON = {
   out: '<svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
   fit: '<svg viewBox="0 0 24 24"><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/></svg>',
   layers: '<svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>',
 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const STYLES = [['street', 'Street'], ['satellite', 'Satellite'], ['hybrid', 'Hybrid']];   // the switch; Street uses the chosen street style
@@ -40,7 +41,7 @@ function applyTheme() {
 media.addEventListener('change', applyTheme);
 applyTheme();
 
-const T = { session: null, data: null, view: 'map', selected: null, track: null, trackDate: null, map: null, admin: null, timer: null, firstFit: false };
+const T = { session: null, data: null, view: 'map', selected: null, track: null, trackDate: null, map: null, admin: null, timer: null, firstFit: false, summary: null, ringMsg: {} };
 window.__places = T;   // for the page checks
 
 function el(html) { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; }
@@ -188,6 +189,8 @@ function renderMapMenu() {
 async function refresh() {
   const d = await api.get('/api/map');
   T.data = d;
+  // 1.4: the weekly summary, fetched again only when there's a new one
+  if (!d.demo && (d.summary?.id || null) !== (T.summary?.id || null)) T.summary = d.summary ? (await api.get('/api/summary').catch(() => ({}))).summary || null : null;
   applyStyle();
   renderMapMenu();
   const badge = $('.demobadge');
@@ -267,6 +270,7 @@ function renderSide() {
   side.innerHTML = '';
   if (d.demo) side.append(el(`<div class="demobar"><b>Demo mode.</b> These people, Places and alerts are made up and move on their own, so you can try the map, the satellite view and the alerts before any phone is set up. ${T.session.admin ? 'Real people are hidden (not deleted) until you turn the demo off on the Admin page.' : ''}</div>`));
   side.append(heroCard(d));
+  if (T.summary && !d.demo) side.append(summaryCard(T.summary));
   side.append(el('<h2>Family</h2>'));
   if (!d.people.length) side.append(el(`<div class="empty">Nobody yet.${T.session.admin ? ' Add people on the Admin page.' : ''}</div>`));
   for (const p of d.people) {
@@ -283,7 +287,8 @@ function renderSide() {
         <div class="row"><b>Last update</b> ${esc(fmtTime(p.last.tst * 1000, { weekday: 'short' }))} <span class="muted">(${esc(ago(p.last.tst * 1000))})</span></div>
         <div class="row">${p.last.acc != null ? `<span class="pill">±${p.last.acc} m</span>` : ''}${p.last.vel != null ? `<span class="pill">${p.last.vel} km/h</span>` : ''}${p.last.conn ? `<span class="pill">${{ w: 'Wi-Fi', m: 'mobile data', o: 'offline' }[p.last.conn]}</span>` : ''}</div>
         <div class="row"><label class="small muted">Track <select aria-label="Day">${days.map(x => `<option value="${x}"${(T.track?.date === x) ? ' selected' : ''}>${x === days[0] ? 'Latest day (' + x + ')' : x}</option>`).join('') || '<option>Today</option>'}</select></label>
-        <span class="muted small">${T.track ? T.track.points.length + ' points' : ''}</span></div></div>`);
+        <span class="muted small">${T.track ? T.track.points.length + ' points' : ''}</span></div>${ringRow(p)}</div>`);
+      $('[data-ring]', det)?.addEventListener('click', () => ringPhone(p));
       $('select', det).onchange = async e => { await loadTrack(p.id, e.target.value); drawMap(); renderSide(); if (T.track.points.length) T.map.fit(T.track.points.map(x => [x[0], x[1]]), 60, 16); };
       side.append(det);
     }
@@ -296,6 +301,39 @@ function renderSide() {
     for (const a of d.feed.slice(0, 40)) ul.append(el(`<li><span class="dot ${esc(a.kind)}"></span><div><div>${esc(a.text)}</div><div class="when">${esc(ago(a.ts))}${a.pushed ? ' · sent' : ''}${a.wouldPush && !a.quiet ? ' · would be sent (demo)' : ''}${a.quiet ? ' · quiet hours, not sent' : ''}</div></div></li>`));
     side.append(ul);
   }
+}
+
+// 1.4: "Ring" - find someone's phone. Only family members (not the admin account, not a demo look), and only when
+// their phone allows it (the Hallow Places app's "Let family ring this phone")
+function ringRow(p) {
+  if (T.session.admin || T.session.demoViewer || T.data.demo) return '';
+  const msg = T.ringMsg[p.id];
+  return `<div class="row ringrow"><button type="button" data-ring ${p.ring ? '' : 'disabled'} title="${p.ring ? 'Play a loud sound on ' + esc(p.name) + "'s phone for up to 30 s" : esc(p.name) + "'s phone can't be rung (it needs Hallow Places for Android 1.4 with ringing allowed)"}">${ICON.bell}<span>Ring</span></button>
+    <span class="small ${msg?.ok ? 'ok' : 'muted'}" role="status">${esc(msg?.text || (p.ring ? 'Rings even on silent, for up to 30 s' : 'Ringing needs the Hallow Places app 1.4'))}</span></div>`;
+}
+async function ringPhone(p) {
+  T.ringMsg[p.id] = { text: 'Ringing...' }; renderSide();
+  try { const r = await api.post('/api/ring', { to: p.id }); T.ringMsg[p.id] = { text: r.ring.text, ok: r.ring.status === 'rang' }; }
+  catch (e) { T.ringMsg[p.id] = { text: e.message }; }
+  if (T.view === 'map') renderSide();
+  refresh().catch(() => {});
+}
+
+// 1.4: the weekly family summary - a card under the status card, the details in a dialog
+function summaryCard(sum) {
+  const when = fmtTime(sum.generated, { weekday: 'long', hour: '2-digit', minute: '2-digit' });
+  const card = el(`<section class="box weekcard"><div class="big"><b>This week</b><span class="spacer"></span><button type="button" class="link" data-open>Open</button></div>
+    <div class="small">${esc(sum.headline)}</div><div class="small muted">Made ${esc(when)}</div></section>`);
+  $('[data-open]', card).onclick = () => showSummary(sum);
+  return card;
+}
+function showSummary(sum) {
+  const day = ms => fmtTime(ms, { weekday: 'short', day: 'numeric', month: 'short', hour: undefined, minute: undefined });
+  const rows = sum.people.map(p => `<div class="weekp"><span class="avatar${p.status === 'shared' ? '' : ' off'}" data-color="${esc(p.color)}">${esc(p.tid || p.name.slice(0, 2))}</span><div class="grow"><b>${esc(p.name)}</b>${p.status === 'paused' ? ' <span class="pill warn">paused</span>' : ''}
+    ${p.lines.map(l => `<div class="small${p.status === 'shared' ? '' : ' muted'}">${esc(l)}</div>`).join('')}</div></div>`).join('');
+  dialog(`<h3>Your family's week</h3><p class="small muted">${esc(day(sum.from))} - ${esc(day(sum.to))}${sum.limited ? ` · history is kept ${sum.days} day${sum.days === 1 ? '' : 's'}, so this covers only those` : ''}</p>${rows || '<div class="empty">Nobody yet.</div>'}
+    <p class="small muted">From what the server already keeps. Time while someone paused sharing shows as paused - never guessed. Time at a Place counts between positions there; hours without any position count for no Place.</p>
+    <div class="actions"><button data-close>Done</button></div>`, o => o.querySelectorAll('[data-color]').forEach(a => { a.style.background = a.dataset.color; }));
 }
 
 // the status card at the top of the family panel (1.3): avatars, one calm line, the facts behind it
@@ -338,7 +376,7 @@ async function renderMe() {
     <p class="small muted">Shows a QR code for the Hallow Places app for Android or the OwnTracks app. Making a new one signs out the phone that used the old one.</p></div>`);
   const devs = $('#devs', ph);
   if (!m.devices.length) devs.append(el('<div class="empty">No phone set up yet.</div>'));
-  for (const d of m.devices) devs.append(el(`<div class="item"><div class="grow">${esc(d.name)} <span class="sub">(${esc(d.id)})</span><div class="sub">${d.lastSeen ? 'Last message ' + esc(ago(d.lastSeen)) : 'Nothing received yet'}${d.app ? ' · ' + esc(d.app) : ''}</div></div>${d.plaintextRefused ? '<span class="pill warn">sends unencrypted - scan a new QR</span>' : ''}</div>`));
+  for (const d of m.devices) devs.append(el(`<div class="item"><div class="grow">${esc(d.name)} <span class="sub">(${esc(d.id)})</span><div class="sub">${d.lastSeen ? 'Last message ' + esc(ago(d.lastSeen)) : 'Nothing received yet'}${d.app ? ' · ' + esc(d.app) : ''}${d.ring === true ? ' · the family can ring it' : d.ring === false ? ' · ringing turned off on the phone' : ''}</div></div>${d.plaintextRefused ? '<span class="pill warn">sends unencrypted - scan a new QR</span>' : ''}</div>`));
   $('#setup', ph).onclick = async () => showSetup(await api.post('/api/me/phone', {}), m.name);
   side.append(ph);
   // quiet hours
@@ -545,12 +583,16 @@ async function renderAdmin() {
     <div class="rowf"><label class="field">...or this far past the edge (m)<input name="leaveMeters" type="number" min="50" max="5000" value="${st.leaveMeters}"></label><label class="field">Same alert again after (min)<input name="cooldownMinutes" type="number" min="0" max="1440" value="${st.cooldownMinutes}"></label></div>
     <label class="field">Holidays (no school / work) for rules marked "not on holidays"<input name="holidays" value="${esc((st.holidays || []).join(' '))}" placeholder="2026-12-24 2026-12-25 2027-01-01"></label>
     <label class="check"><input type="checkbox" name="familyInOwnTracks" ${st.familyInOwnTracks ? 'checked' : ''}> Show the family in the OwnTracks app too</label>
+    <h2>Weekly family summary</h2>
+    <p class="small muted">Once a week everyone gets a short summary of the past seven days - Places and time there, distance, alerts and low batteries - on this page and as a notification in the Hallow Places app. Paused times show as paused.</p>
+    <div class="rowf"><label class="field">Day<select name="summaryDay"><option value="-1"${st.summaryDay === -1 ? ' selected' : ''}>Off</option>${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((n, i) => `<option value="${i}"${st.summaryDay === i ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label class="field">Time<input name="summaryTime" type="time" value="${esc(st.summaryTime || '18:00')}"></label><button type="button" data-a="sumnow">Make it now</button></div>
     <div class="actions"><button class="accent">Save settings</button></div><div class="msg"></div></form>`);
   sb.onsubmit = async e => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(sb)); d.familyInOwnTracks = sb.familyInOwnTracks.checked;
+    const d = Object.fromEntries(new FormData(sb)); d.familyInOwnTracks = sb.familyInOwnTracks.checked; d.summaryDay = Number(d.summaryDay);
     try { await api.post('/api/admin/settings', d); $('.msg', sb).className = 'msg ok'; $('.msg', sb).textContent = 'Saved'; await refresh(); } catch (err) { $('.msg', sb).className = 'msg'; $('.msg', sb).textContent = err.message; }
   };
+  sb.querySelector('[data-a=sumnow]').onclick = async () => { try { const r = await api.post('/api/admin/summary'); T.summary = r.summary; $('.msg', sb).className = 'msg ok'; $('.msg', sb).textContent = 'Made - everyone sees it now'; showSummary(r.summary); } catch (err) { $('.msg', sb).className = 'msg'; $('.msg', sb).textContent = err.message; } };
   side.append(sb);
 
   const ab = el(`<form class="box"><b>Admin password</b><div class="rowf"><label class="field">Current<input type="password" name="old" autocomplete="current-password" required></label><label class="field">New (10+)<input type="password" name="password" minlength="10" autocomplete="new-password" required></label><button>Change</button></div><div class="msg"></div></form>`);

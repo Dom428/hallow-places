@@ -1,6 +1,7 @@
 // Everything Hallow Places keeps, in one data folder (a Docker volume):
 //   config.json            people (password hashes, phone token hashes), Places, rules, settings, admin password hash
-//   state.json             last positions, geofence states, alert flags, the in-app feed
+//   state.json             last positions, geofence states, alert flags, the in-app feed; 1.4: rings waiting for a
+//                          phone, when people paused, the rule alerts of the last days and the last weekly summary
 //   history/<person>/<YYYY-MM-DD>.jsonl   one line per fix, append-only; whole days are deleted after the retention
 // Files are written atomically (temp file + rename). Nothing here is ever sent anywhere.
 import fs from 'node:fs';
@@ -34,6 +35,8 @@ export const SETTINGS_DEFAULTS = {
   ntfyTopic: '',
   ntfyToken: '',
   familyInOwnTracks: true,
+  summaryDay: 0,             // 1.4: the weekly family summary: 0 = Sunday ... 6 = Saturday, -1 = off
+  summaryTime: '18:00',      // ...at this time (the server's time zone)
 };
 
 const DAY_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;

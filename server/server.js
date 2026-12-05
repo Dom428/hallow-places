@@ -4,6 +4,7 @@
 // Since 1.2 the Hallow Places app for Android talks to the same /pub endpoint (it speaks OwnTracks' protocol) and, with the
 // same phone token, to a small API under /api/phone/ (the family, the alerts feed, tracks, pause for a while, check-in);
 // updates for the app are served from <data>/app (/app/latest.json, signed with the app's own update key).
+// 1.4: "Ring" a family member's phone (lib/ring.js) and the weekly family summary (lib/summary.js).
 // Locations, tokens, passwords, the webhook and keys are never logged.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -18,8 +19,10 @@ import { parseMessage, toFix, placeForTransition, reply, friendItems, setWaypoin
 import { encode as qrEncode, toSvg } from './lib/qr.js';
 import { PROVIDERS, SATELLITES, STYLES, KEY_HELP, resolveStyles, directOrigins, createTileCache } from './lib/tiles.js';
 import { createDemo } from './lib/demo.js';
+import { createRinger, ringMessage, deviceCanRing } from './lib/ring.js';
+import { familyWeek, viewSummary, summaryDue } from './lib/summary.js';
 
-export const VERSION = '1.3';
+export const VERSION = '1.4';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COLORS = ['#F07820', '#7A5CC0', '#2E9E6A', '#2F7FD8', '#D8436A', '#B8901E', '#1E9EA8', '#8C6A4A'];
 const FROM_TUNNEL = ip => /^(127\.|::1$|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -39,6 +42,7 @@ export function config(env = process.env) {
     log: env.LOG !== 'off',
     demo: /^(1|true|on|yes)$/i.test(String(env.DEMO || '')),   // made-up family on the map (lib/demo.js); off by default
     appDir: env.APP_DIR || '',   // Hallow Places for Android updates (latest.json + APK); default <data>/app
+    ringWaitMs: num(env.RING_WAIT_MS, 12000),   // 1.4: how long "Ring" waits for the phone to answer before "Will ring when..."
   };
 }
 
@@ -69,6 +73,7 @@ export function createServer(opts = {}) {
 
   const notifier = createNotifier({ settings: S, log: m => log('push:', m) });
   const engine = createEngine({ state: store.state, cfg: () => C, now, onChange: store.saveState, deliver: a => notifier.send(a).catch(() => {}) });
+  const ringer = createRinger({ state: store.state, now, onChange: store.saveState, waitMs: cfg.ringWaitMs });
   const providers = { ...PROVIDERS, ...(opts.providers || {}) };   // tests point the providers at local stand-ins
   const tileCache = createTileCache({ dir: cfg.dataDir, providers, fetchImpl: opts.tileFetch || globalThis.fetch, now, log: m => log(m) });
 
@@ -130,15 +135,26 @@ export function createServer(opts = {}) {
 
   // ---- what a viewer may see: nobody's position while they've paused sharing (not even the admin's)
   const visible = p => !p.paused;
+  // 1.4: every pause and resume is noted (state.pauses), so the weekly summary shows "paused" for those times
+  function setPause(p, paused, until = null, at = now()) {
+    const list = (store.state.pauses[p.id] ||= []);
+    const open = list.find(x => x.to == null);
+    if (paused && !open) list.push({ from: at, to: null });
+    if (!paused && open) open.to = at;
+    if (!paused && !open && p.paused && p.pausedAt) list.push({ from: p.pausedAt, to: at });   // a pause from before 1.4
+    p.paused = !!paused; p.pausedAt = paused ? (p.pausedAt && open ? p.pausedAt : at) : null; p.pausedUntil = paused ? until : null;
+    store.saveState();
+  }
   // "hide my location for an hour" (the app, 1.2): a pause with an end the person chose; it ends by itself
   function resumeExpired() {
     let changed = false;
-    for (const p of C.people) if (p.paused && p.pausedUntil && p.pausedUntil <= now()) { p.paused = false; p.pausedUntil = null; p.pausedAt = null; changed = true; log(`${p.user}'s pause ended`); }
+    for (const p of C.people) if (p.paused && p.pausedUntil && p.pausedUntil <= now()) { setPause(p, false, null, p.pausedUntil); changed = true; log(`${p.user}'s pause ended`); }
     if (changed) store.saveConfig();
   }
   function publicPerson(p) {
     const out = { id: p.id, name: p.name, tid: p.tid, color: p.color, paused: !!p.paused };
     if (!visible(p)) return out;
+    out.ring = (p.devices || []).some(deviceCanRing);   // 1.4: their phone can be rung
     const last = store.state.last[p.id];
     if (last) out.last = { lat: last.lat, lon: last.lon, acc: last.acc, batt: last.batt, bs: last.bs, vel: last.vel, tst: last.tst, conn: last.conn };
     const at = store.state.at[p.id];
@@ -162,7 +178,7 @@ export function createServer(opts = {}) {
       pushes: [validUrl(s.discordWebhook) ? 'a Discord channel (webhook)' : null, s.ntfyTopic ? 'an ntfy topic' : null].filter(Boolean),
       retentionDays: s.retentionDays,
       encrypted: !!p.encrypt,
-      devices: (p.devices || []).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || null, plaintextRefused: !!d.plaintextRefused, app: d.app || null })),
+      devices: (p.devices || []).map(d => ({ id: d.id, name: d.name, lastSeen: d.lastSeen || null, plaintextRefused: !!d.plaintextRefused, app: d.app || null, ring: typeof d.ring === 'boolean' ? d.ring : null })),
       quiet: p.quiet || null,
       days: store.days(p.id).length,
     };
@@ -235,6 +251,8 @@ export function createServer(opts = {}) {
       const pushed = (store.state.pushedPlaces[p.id] ||= {});
       if (pushed[dev.id] !== ver) { items.push(setWaypointsCmd(C.places)); pushed[dev.id] = ver; store.saveState(); }
     }
+    // 1.4: a ring waiting for this person goes with the reply too (only to the Hallow Places app that allows ringing)
+    if (deviceCanRing(dev)) for (const rg of ringer.pendingFor(p.id)) items.push({ _type: 'cmd', action: 'hallowRing', ring: rg });
     return json(res, 200, reply(items, r.encrypted ? p.encryptionKey : null));
   }
 
@@ -266,13 +284,14 @@ export function createServer(opts = {}) {
         map: { styles: st.styles, defaultStyle: st.default, maxZoom: s.maxZoom },
         sharing: sharingFor(p),
         // what this server can do for the app; there is no SOS: alerts go to the feed, Discord and ntfy, not to an emergency service
-        features: { pauseFor: true, checkin: true, track: true, tiles: s.tileCache !== false, sos: false },
+        features: { pauseFor: true, checkin: true, track: true, tiles: s.tileCache !== false, sos: false, ring: true, summary: true },
+        rings: deviceCanRing(dev) ? ringer.pendingFor(p.id) : [], summary: summaryMeta(),
       });
     }
     if (route === 'GET /api/phone/feed') {
       // alerts polling: what's new since the last item the phone saw (ms)
       const since = Number(u.searchParams.get('since')) || 0;
-      return json(res, 200, { now: now(), feed: visibleFeed(300).filter(x => x.ts > since).slice(0, 100) });
+      return json(res, 200, { now: now(), feed: visibleFeed(300).filter(x => x.ts > since).slice(0, 100), rings: deviceCanRing(dev) ? ringer.pendingFor(p.id) : [], summary: summaryMeta() });
     }
     if (route === 'GET /api/phone/track') {
       const o = person(u.searchParams.get('person'));
@@ -287,7 +306,7 @@ export function createServer(opts = {}) {
       const hasMin = body.minutes !== undefined && body.minutes !== null;
       const minutes = hasMin ? fin(body.minutes, 1, 1440) : null;
       if (hasMin && minutes == null) return fail(res, 400, 'minutes: 1-1440');
-      p.paused = !!body.paused; p.pausedAt = p.paused ? now() : null; p.pausedUntil = p.paused && minutes ? now() + Math.round(minutes) * 60000 : null;
+      setPause(p, !!body.paused, body.paused && minutes ? now() + Math.round(minutes) * 60000 : null);
       store.saveConfig();
       log(`${p.user} ${p.paused ? 'paused' : 'resumed'} sharing in the app`);
       return json(res, 200, { ok: true, me: meInfo() });
@@ -306,10 +325,61 @@ export function createServer(opts = {}) {
       // the app says what it is (shown on the Admin page by the phone) and the device name chosen on the phone
       const name = str(body.name, 40).replace(/[\u0000-\u001f]/g, ' ').trim(); if (name) dev.name = name;
       const app = str(body.app, 60).replace(/[^\w .()-]/g, ''); if (app) dev.app = app;
+      if (typeof body.ring === 'boolean') dev.ring = body.ring;   // 1.4: "Let family ring this phone"
       store.saveConfig();
       return json(res, 200, { ok: true, version: VERSION, device: dev.id });
     }
+    // 1.4: ring someone's phone from the app, the phone saying what happened, and the weekly summary
+    if (route === 'POST /api/phone/ring') { const r = await ringFrom(p, str(body.to, 40)); return json(res, r.code, r.body); }
+    if (route === 'POST /api/phone/ring/ack') {
+      const rg = ringer.ack(p.id, str(body.id, 40), str(body.state, 10));
+      if (!rg) return fail(res, 404, 'no such ring');
+      noteRing(rg);
+      return json(res, 200, { ok: true, status: rg.status });
+    }
+    if (route === 'GET /api/phone/summary') return json(res, 200, { summary: viewSummary(store.state.summary, C.people, tz()) });
     return fail(res, 404, 'not found');
+  }
+
+  // ---- 1.4: ring a phone (the web page and the app). Waits a few seconds for the phone to answer.
+  async function ringFrom(sender, toId) {
+    const target = person(toId);
+    const no = ringer.refuse(sender, target);
+    if (no) return { code: no.code, body: { error: no.error } };
+    const self = sender.id === target.id;
+    const text = self ? `${sender.name} rang their own phone` : `${sender.name} rang ${target.name}'s phone`;
+    const item = engine.emit('ring', sender, { text, key: 'ring:' + sender.id, push: false, ttlMin: 1 });
+    if (!item) {
+      const wait = Math.max(1, Math.ceil((store.state.sent['ring:' + sender.id] + 60000 - now()) / 1000));
+      return { code: 429, body: { error: `You rang a moment ago - try again in ${wait} s`, retryAfter: wait } };
+    }
+    const rg = ringer.create(sender, target);
+    rg.feedId = item.id; item.ring = rg.id; item.to = target.id;
+    log(`${sender.user} rang ${target.user}'s phone`);
+    await ringer.waitFor(rg);
+    return { code: 200, body: { ok: true, ring: ringStatus(rg) } };
+  }
+  function ringStatus(rg) {
+    const until = localTime(rg.expires, tz()).hm;
+    const text = rg.status === 'rang' || rg.status === 'stopped' ? 'Rang' : rg.status === 'refused' ? "The phone doesn't let the family ring it" : rg.status === 'expired' ? "The phone didn't check in in time" : `Will ring when the phone next checks in (until ${until})`;
+    return { id: rg.id, to: rg.to, toName: rg.toName, status: rg.status === 'stopped' ? 'rang' : rg.status, expires: rg.expires, text };
+  }
+  // the ring's line in the family's activity says how it went
+  function noteRing(rg) {
+    const item = store.state.feed.find(a => a.id === rg.feedId);
+    if (!item) return;
+    const base = item.text.replace(/ - .*$/, '');
+    const at = t => localTime(t, tz()).hm;
+    item.text = base + (rg.status === 'rang' ? ` - it rang at ${at(rg.rangAt)}` : rg.status === 'stopped' ? ` - stopped on the phone at ${at(rg.stoppedAt)}` : rg.status === 'refused' ? ' - the phone doesn\'t allow ringing' : rg.status === 'expired' ? " - the phone didn't check in in time, so it didn't ring" : '');
+    store.saveState();
+  }
+  // 1.4: the weekly summary - what the app needs to know it's there
+  const summaryMeta = () => { const x = store.state.summary; return x ? { id: x.id, generated: x.generated, headline: x.headline } : null; };
+  function makeSummary(date) {
+    const sum = familyWeek({ people: C.people, places: C.places, settings: S(), readDay: store.readDay, events: store.state.events, pauses: store.state.pauses, rules: C.rules, now: now() });
+    store.state.summary = sum; store.state.summaryDate = date || localTime(now(), tz()).date; store.saveState();
+    log('weekly summary made');
+    return sum;
   }
 
   // ---- Hallow Places for Android updates: latest.json and the APK it names, from <data>/app (or APP_DIR). Public on
@@ -437,7 +507,7 @@ export function createServer(opts = {}) {
       return json(res, 200, {
         me: who === 'admin' ? 'admin' : me.id,
         map, timeZone: tz(), retentionDays: s.retentionDays,
-        people: C.people.map(publicPerson), places: C.places.map(publicPlace), feed: visibleFeed(), now: now(),
+        people: C.people.map(publicPerson), places: C.places.map(publicPlace), feed: visibleFeed(), now: now(), summary: summaryMeta(),
       });
     }
     if (dw && route === 'GET /api/track') {
@@ -453,13 +523,16 @@ export function createServer(opts = {}) {
       return json(res, 200, { person: p.id, date, points: pts, days: store.days(p.id) });
     }
     if (route === 'GET /api/feed') return json(res, 200, { feed: visibleFeed(300) });
+    // 1.4: ring a family member's phone (people of the family only - not the admin account), and the weekly summary
+    if (route === 'POST /api/ring') { const r = await ringFrom(me, str(body.to, 40)); return json(res, r.code, r.body); }
+    if (route === 'GET /api/summary') { const s2 = S(); return json(res, 200, { summary: viewSummary(store.state.summary, C.people, tz()), schedule: { day: s2.summaryDay ?? 0, time: s2.summaryTime || '18:00' } }); }
 
     // ---- the signed-in person's own page
     if (u.pathname.startsWith('/api/me')) {
       if (!me) return fail(res, 400, 'the admin has no sharing of their own');
       if (route === 'GET /api/me') return json(res, 200, { id: me.id, name: me.name, user: me.user, ...sharingFor(me) });
       if (route === 'POST /api/me/pause') {
-        me.paused = !!body.paused; me.pausedAt = me.paused ? now() : null; me.pausedUntil = null; store.saveConfig();
+        setPause(me, !!body.paused); store.saveConfig();
         log(`${me.user} ${me.paused ? 'paused' : 'resumed'} sharing`);
         return json(res, 200, { ok: true, paused: me.paused });
       }
@@ -513,7 +586,7 @@ export function createServer(opts = {}) {
       }
       if (route === 'POST /api/admin/person/delete') {
         const p = person(body.id); if (!p) throw new Error('no such person');
-        store.deleteHistory(p.id); engine.forget(p.id); sessions.dropWho(p.id);
+        store.deleteHistory(p.id); engine.forget(p.id); ringer.forget(p.id); sessions.dropWho(p.id);
         C.people = C.people.filter(x => x !== p);
         C.rules = C.rules.filter(r => r.person !== p.id);
         store.saveConfig(); store.flush();
@@ -536,7 +609,7 @@ export function createServer(opts = {}) {
       if (route === 'POST /api/admin/person/pause') {
         // the admin may pause someone (more privacy), but only the person can resume their own sharing
         const p = person(body.id); if (!p) throw new Error('no such person');
-        p.paused = true; p.pausedAt = now(); p.pausedUntil = null; store.saveConfig();
+        setPause(p, true); store.saveConfig();
         return json(res, 200, { ok: true });
       }
       if (route === 'POST /api/admin/place') {
@@ -606,10 +679,14 @@ export function createServer(opts = {}) {
         if (body.ntfyTopic !== undefined) { const t = str(body.ntfyTopic, 64); if (t && !/^[A-Za-z0-9_-]+$/.test(t)) throw new Error('ntfy topic: letters, digits, - and _'); n.ntfyTopic = t; }
         if (body.ntfyToken !== undefined) n.ntfyToken = str(body.ntfyToken, 200);
         if (body.familyInOwnTracks !== undefined) n.familyInOwnTracks = !!body.familyInOwnTracks;
+        // 1.4: the weekly summary's day (-1 = off) and time
+        if (body.summaryDay !== undefined) { const d = Number(body.summaryDay); if (!Number.isInteger(d) || d < -1 || d > 6) throw new Error('summary day: off or Sunday - Saturday'); n.summaryDay = d; }
+        if (body.summaryTime !== undefined) { if (!HM_RE.test(body.summaryTime)) throw new Error('summary time looks like 18:00'); n.summaryTime = body.summaryTime; }
         C.settings = n; store.saveConfig();
         demoWorld();   // starts or stops the made-up family right away
         return json(res, 200, { ok: true });
       }
+      if (route === 'POST /api/admin/summary') return json(res, 200, { ok: true, summary: viewSummary(makeSummary(), C.people, tz()) });   // 1.4: make it now
       if (route === 'POST /api/admin/test-push') {
         const r = await notifier.send({ kind: 'test', text: 'Hallow Places test: alerts reach this channel.' });
         return json(res, 200, r);
@@ -674,10 +751,24 @@ export function createServer(opts = {}) {
   });
 
   // ---- every minute: alerts that depend on time; every hour: retention and expired links
-  const tick = () => { try { resumeExpired(); engine.tick(); } catch (e) { log('tick error:', e.message); } };
+  const tick = () => {
+    try { resumeExpired(); engine.tick(); } catch (e) { log('tick error:', e.message); }
+    // 1.4: rings nobody picked up in time, and the weekly summary when it's due
+    try { for (const rg of ringer.tick()) noteRing(rg); } catch (e) { log('ring error:', e.message); }
+    try { const due = summaryDue(S(), store.state.summaryDate, now()); if (due) makeSummary(due); } catch (e) { log('summary error:', e.message); }
+  };
   const sweep = () => {
     try { const n = store.sweep(S().retentionDays, localTime(now(), tz()).date); if (n) log(`retention: removed ${n} old day file(s)`); } catch (e) { log('retention error:', e.message); }
     for (const [k, d] of downloads) if (d.expires < now()) downloads.delete(k);
+    // 1.4: what the weekly summary needs is kept no longer than the history (and at most 8 days); the last summary
+    // itself goes once it's older than the retention
+    try {
+      const st = store.state, keep = now() - Math.min(8, S().retentionDays) * 86400000;
+      st.events = (st.events || []).filter(e => e.ts >= keep);
+      for (const [id, list] of Object.entries(st.pauses || {})) { st.pauses[id] = list.filter(x => x.to == null || x.to >= keep); if (!st.pauses[id].length) delete st.pauses[id]; }
+      if (st.summary && st.summary.generated < now() - S().retentionDays * 86400000) st.summary = null;
+      store.saveState();
+    } catch (e) { log('summary retention error:', e.message); }
     try { const t = tileCache.trim(S().tileCacheMB || 500); if (t.removed) log(`tiles: trimmed ${t.removed} old tile(s) from the cache`); } catch (e) { log('tile cache error:', e.message); }
   };
   const t1 = setInterval(tick, opts.tickMs || 60000); t1.unref?.();
@@ -687,7 +778,7 @@ export function createServer(opts = {}) {
   demoWorld();
 
   return {
-    server, store, engine, cfg, setupCode, tick, sweep,
+    server, store, engine, ringer, cfg, setupCode, tick, sweep, makeSummary,
     listen: (port = cfg.port, host = cfg.host) => new Promise(r => server.listen(port, host, () => r(server.address().port))),
     close: () => new Promise(r => { server.close(() => r()); server.closeAllConnections?.(); }),
   };

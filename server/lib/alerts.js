@@ -43,7 +43,8 @@ export function scheduleAllows(rule, lt, holidays = []) {
 }
 
 export function emptyState() {
-  return { last: {}, geo: {}, at: {}, arrivals: {}, stay: {}, flags: {}, sent: {}, feed: [], pushedPlaces: {} };
+  // 1.4: events = the rule alerts sent (for the weekly summary), pauses = when each person paused, rings, the last summary
+  return { last: {}, geo: {}, at: {}, arrivals: {}, stay: {}, flags: {}, sent: {}, feed: [], pushedPlaces: {}, events: [], pauses: {}, rings: [], summary: null, summaryDate: null };
 }
 
 // cfg(): { people, places, rules, settings }   deliver(alert): send a push   now(): ms
@@ -68,6 +69,8 @@ export function createEngine({ state, cfg, deliver = () => {}, now = () => Date.
     state.feed.unshift(alert);
     if (state.feed.length > FEED_MAX) state.feed.length = FEED_MAX;
     if (alert.pushed) deliver(alert);
+    // 1.4: a rule alert (pushed, or held back by quiet hours) counts in the weekly summary's "alerts"
+    if (push && RULE_TYPES.includes(kind)) state.events.push({ ts: t, person: person.id, kind });
     onChange();
     return alert;
   }
@@ -212,6 +215,10 @@ export function createEngine({ state, cfg, deliver = () => {}, now = () => Date.
     for (const k of ['last', 'geo', 'at', 'arrivals', 'stay', 'pushedPlaces']) delete state[k][pid];
     for (const bag of [state.flags, state.sent]) for (const k of Object.keys(bag)) if (k.endsWith(':' + pid) || k.includes(':' + pid + ':')) delete bag[k];
     state.feed = state.feed.filter(a => a.person !== pid);
+    // 1.4: the alerts counted for the summary, the pauses and their part of the last weekly summary go too
+    state.events = state.events.filter(e => e.person !== pid);
+    delete state.pauses[pid];
+    if (state.summary) state.summary.people = state.summary.people.filter(p => p.id !== pid);
     onChange();
   }
 

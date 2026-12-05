@@ -127,6 +127,7 @@ again (or set **Public address** on the Admin page) - it goes into the phones' s
 | `DATA_DIR` | `/data` in Docker | Where config, state and history are kept |
 | `LOG` | on | `off` = no log lines. Locations, tokens, passwords and the webhook are never logged either way |
 | `APP_DIR` | `<DATA_DIR>/app` | Where Hallow Places for Android's `latest.json` and APK are served from (`/app/...`, see below) |
+| `RING_WAIT_MS` | `12000` | 1.4: how long "Ring" waits for the phone to answer before it says "Will ring when the phone next checks in". No need to change it |
 | `DEMO` | off | `1` = demo mode: the map shows a made-up family instead of the real one (real data is kept, just hidden; the demo is never pushed or saved). Off by default - leave it off once the family uses it |
 
 Everything else (history kept, map style and satellite source, the tile cache, demo mode, arrive / leave tuning,
@@ -190,3 +191,9 @@ and the phone setup dialog links to it. Nothing else in that folder is served.
 
 Copy the new `server` folder over the old one (your `.env` and the data volume stay) and run
 `docker compose up -d --build`, or run the deploy script again.
+
+**1.4** needs nothing new on the NAS: no new port, variable or volume. The weekly family summary is made on Sundays at
+18:00 in the server's time zone (Admin > Settings changes the day and time, or turns it off; "Make it now" makes one
+straight away). Ringing a phone needs Hallow Places for Android 1.4 on it - publish its APK to the data volume's `app`
+folder as above. A phone in Significant-changes mode checks in about every 15 minutes, so a ring to it may expire
+(after 5 minutes) unless the app is open, the phone is in Move mode or it happens to check in.

@@ -1,6 +1,7 @@
 // Integration run: the server on 127.0.0.1 with a test clock, a fake OwnTracks phone replaying a made-up day, local
 // STAND-INS for Discord, ntfy and the map tiles (nothing leaves this computer), then the map page in headless Edge at
 // phone and desktop sizes, light and dark; the Street / Satellite / Hybrid switch with stand-in imagery; and demo mode.
+// 1.4: "Ring" with a fake Hallow Places app answering, and the weekly family summary of the made-up day.
 // All places and positions are made up (in the open Atlantic; the demo's in a public park).
 //   node test/integration.mjs [output folder]
 // Headless Edge runs muted, at below-normal priority, and is always killed (with everything using its temporary
@@ -168,7 +169,7 @@ console.log = (...a) => { const s = a.join(' '); if (/^\d{4}-\d{2}-\d{2}T/.test(
 // the satellite sources point at the stand-in, so the real EOX servers are never asked
 const STAND_PROVIDERS = { eox: { ...PROVIDERS.eox, url: tiles.url + '/sat/{z}/{y}/{x}' }, eoxLabels: { ...PROVIDERS.eoxLabels, url: tiles.url + '/lab/{z}/{y}/{x}' }, osm: { ...PROVIDERS.osm, url: tiles.url + '/{z}/{x}/{y}.png' },
   maptilerStreets: { ...PROVIDERS.maptilerStreets, url: tiles.url + '/mts/{z}/{x}/{y}.png?key={key}' }, maptilerStreetsDark: { ...PROVIDERS.maptilerStreetsDark, url: tiles.url + '/mtd/{z}/{x}/{y}.png?key={key}' } };
-const app = createServer({ dataDir: DATA, adminPassword: 'integration-admin-pw', now: () => now, tickMs: 3600000, log: true, providers: STAND_PROVIDERS });
+const app = createServer({ dataDir: DATA, adminPassword: 'integration-admin-pw', now: () => now, tickMs: 3600000, log: true, providers: STAND_PROVIDERS, ringWaitMs: 1500 });
 const BASE = `http://127.0.0.1:${await app.listen(0, '127.0.0.1')}`;
 console.log = (...a) => { const s = a.join(' '); if (/^\d{4}-\d{2}-\d{2}T/.test(s)) logLines.push(s); else realLog(...a); };
 
@@ -287,6 +288,39 @@ await step('map API: positions, Places, today\'s track and the feed; the paused 
   assert.deepEqual(tids, ['AV', 'MI']);
 });
 
+await step("1.4: Leo rings Mia's phone (a fake app answers from its feed check), nothing pushed; the weekly summary of the day", async () => {
+  const auth = id => `${id}:${phones[id].token}`;
+  for (const id of ['mia', 'leo']) assert.equal((await call('POST', '/api/phone/hello', { auth: auth(id), body: { name: 'Made-up phone', app: 'Hallow Places for Android 1.4', ring: true } })).status, 200);
+  const leo = await login('leo', 'leo-password');
+  const before = discord.got.length;
+  const sent = call('POST', '/api/ring', { cookie: leo, body: { to: 'mia' } });
+  // the fake app: its next feed check carries the ring; it "plays" it and says so
+  let ring = null;
+  for (let i = 0; i < 50 && !ring; i++) { ring = (await call('GET', '/api/phone/feed?since=' + now, { auth: auth('mia') })).json.rings[0]; if (!ring) await sleep(20); }
+  assert.equal(ring?.fromName, 'Leo');
+  await call('POST', '/api/phone/ring/ack', { auth: auth('mia'), body: { id: ring.id, state: 'rang' } });
+  const r = (await sent).json.ring;
+  assert.deepEqual([r.status, r.text], ['rang', 'Rang']);
+  assert.match((await call('GET', '/api/feed', { cookie: leo })).json.feed.find(a => a.kind === 'ring').text, /^Leo rang Mia's phone - it rang at \d\d:\d\d$/);
+  assert.equal((await call('POST', '/api/ring', { cookie: leo, body: { to: 'mia' } })).status, 429, 'once a minute');
+  assert.equal((await call('POST', '/api/ring', { cookie: leo, body: { to: 'sam' } })).status, 409, 'Sam paused');
+  await sleep(200);
+  assert.equal(discord.got.length, before, 'a ring is not pushed to Discord / ntfy');
+  // the weekly summary of the made-up Monday (made by the admin now; Sunday evenings by itself)
+  const monday = now;
+  now = Date.UTC(2026, 10, 22, 18, 0); app.tick();
+  const sum = (await call('GET', '/api/summary', { cookie: leo })).json.summary;
+  assert.equal(sum.id, 'wk-2026-11-22');
+  const by = Object.fromEntries(sum.people.map(p => [p.id, p]));
+  assert.deepEqual(by.mia.places.map(p => p.name), ['School', 'Home'], 'the longest first: 7 h at School');
+  assert.ok(by.mia.distanceKm > 3 && by.mia.distanceKm < 15, String(by.mia.distanceKm));
+  assert.ok(by.mia.alerts >= 6 && by.mia.batteryLow === 1, JSON.stringify(by.mia));
+  assert.deepEqual(by.leo.places.map(p => p.name), ['Work', 'Home']);
+  assert.equal(by.sam.status, 'paused'); assert.deepEqual(by.sam.lines, ['Sharing paused - nothing to show']);
+  fs.writeFileSync(path.join(OUT, 'summary.txt'), sum.headline + '\n' + sum.people.map(p => p.name + ': ' + p.lines.join(' | ')).join('\n') + '\n');
+  now = monday;   // back to the made-up Monday for the pages
+});
+
 await step('secrets never in the log, the state files or API answers', async () => {
   app.store.flush();   // state.json is normally written a second after a change
   const all = logLines.join('\n') + fs.readFileSync(path.join(DATA, 'state.json'), 'utf8');
@@ -386,6 +420,19 @@ else await step('the map page in headless Edge: phone and desktop, light and dar
       await until(() => c.evaluate('document.querySelectorAll(".tmap-svg polyline.tmap-line").length === 1 && document.querySelectorAll(".tmap-svg polyline.tmap-casing").length === 1'), 5000, 'track drawn');
       await until(() => c.evaluate('[...document.querySelectorAll(".tmap-tiles img")].every(i => i.complete)'), 15000, 'tiles after fit');
       await shot(`map-${size}-${theme}`);
+      // (1.4) the selected card has "Ring"; the weekly summary card opens the family's week
+      assert.equal(await c.evaluate('!!document.querySelector(".detail [data-ring]")'), true);
+      assert.match(await c.evaluate('document.querySelector(".weekcard").innerText'), /This week[\s\S]*Your family's week/);
+      if (size === 'desktop' && theme === 'light') {
+        await c.evaluate('document.querySelector(".weekcard [data-open]").click(); true');
+        await until(() => c.evaluate('document.querySelectorAll(".dialog .weekp").length === 4'), 5000, 'summary dialog');
+        assert.match(await c.evaluate('document.querySelector(".dialog").innerText'), /Sam[\s\S]*paused[\s\S]*Sharing paused - nothing to show/);
+        await shot('summary-desktop-light');
+        await c.evaluate('document.querySelector(".dialog [data-close]").click(); true');
+        await c.evaluate('document.querySelector(".detail [data-ring]").click(); true');
+        await until(() => c.evaluate('/Will ring when the phone next checks in|Rang/.test(document.querySelector(".ringrow [role=status]").innerText)'), 8000, 'ring answer');
+        await shot('ring-desktop-light');
+      }
       // (1.3) MapTiler Streets (stand-in tiles) from the map menu: its own dark tiles on a dark map, its light ones on a light map
       await c.evaluate('document.querySelector(".mapmenubtn").click(); true');
       await until(() => c.evaluate('!document.querySelector(".mapmenu").classList.contains("hidden") && !!document.querySelector(".mapmenu [data-street=streets]")'), 5000, 'map menu');

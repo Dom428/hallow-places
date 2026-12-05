@@ -1,0 +1,91 @@
+{
+  "about": "Hallow Places 1.4 <-> Hallow Places for Android 1.4: the weekly family summary (GET /api/phone/summary) and how the family / feed checks name it. Made-up people, Places and times.",
+  "meta": {
+    "id": "wk-2026-11-22",
+    "generated": 1795370400000,
+    "headline": "Your family's week: 1 sharing, 4 km travelled, 1 alert"
+  },
+  "summary": {
+    "format": 1,
+    "id": "wk-2026-11-22",
+    "generated": 1795370400000,
+    "from": 1794765600000,
+    "to": 1795370400000,
+    "timeZone": "UTC",
+    "days": 7,
+    "limited": false,
+    "keptFrom": 1794765600000,
+    "headline": "Your family's week: 1 sharing, 4 km travelled, 1 alert",
+    "people": [
+      {
+        "id": "ava",
+        "name": "Ava",
+        "tid": "AV",
+        "color": "#7A5CC0",
+        "status": "shared",
+        "paused": [
+          {
+            "from": 1794996000000,
+            "to": 1795003200000
+          }
+        ],
+        "pausedMinutes": 120,
+        "places": [
+          {
+            "id": "pl-home",
+            "name": "Home",
+            "minutes": 810,
+            "visits": 2
+          },
+          {
+            "id": "pl-school",
+            "name": "School",
+            "minutes": 330,
+            "visits": 1
+          }
+        ],
+        "distanceKm": 4,
+        "alerts": 1,
+        "batteryLow": 1,
+        "lines": [
+          "Home 13 h 30 min, School 5 h 30 min",
+          "4 km travelled",
+          "1 alert, 1 low-battery time",
+          "Paused 2 h (Wed 10:00 - Wed 12:00)"
+        ]
+      },
+      {
+        "id": "ben",
+        "name": "Ben",
+        "tid": "BE",
+        "color": "#2E9E6A",
+        "status": "paused",
+        "paused": [],
+        "pausedMinutes": 0,
+        "places": [],
+        "distanceKm": 0,
+        "alerts": 0,
+        "batteryLow": 0,
+        "lines": [
+          "Sharing paused - nothing to show"
+        ]
+      },
+      {
+        "id": "cal",
+        "name": "Cal",
+        "tid": "CA",
+        "color": "#2F7FD8",
+        "status": "none",
+        "paused": [],
+        "pausedMinutes": 0,
+        "places": [],
+        "distanceKm": 0,
+        "alerts": 0,
+        "batteryLow": 0,
+        "lines": [
+          "Nothing shared this week"
+        ]
+      }
+    ]
+  }
+}
