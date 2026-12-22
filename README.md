@@ -53,6 +53,11 @@ Tracking someone without their knowledge is wrong and in many places illegal. Do
   alerts and low-battery times for everyone. Times when someone paused sharing show as **paused** - never guessed - and
   someone paused right now shows nothing. Shown on the web page ("This week") and as a notification on the phones.
   It never reaches back further than the history retention.
+- **Places from the phone** (1.5) - with **Family can edit shared places** on (Admin > Settings, on by default), the
+  family adds, moves, resizes, renames and removes shared Places in Hallow Places for Android 1.9 - the same checks as
+  the Admin page (a name, where, 25 m - 5 km). Every change is a line in the family's activity ("Ava added the Place
+  School") and in the server log, and the phones get the new Places with their next update. Turn it off and only the
+  Admin page can change Places.
 - **Demo mode** - a made-up family moving along made-up routes, with made-up Places and alerts, clearly labelled
   DEMO, so you can see everything before any phone is set up. It runs in memory, is never saved or pushed, never mixes
   with real people, and is off unless you turn it on (`DEMO=1` or Admin > Demo mode). See [Try it](#try-it-now-demo-mode).
@@ -119,7 +124,7 @@ OwnTracks: scan the same setup QR code (or open the *Open in OwnTracks* link on 
 own protocol at `/pub` (sealed with the same encryption key), so Places arrive / leave, alerts and the web map work
 exactly as with OwnTracks. With **1.2** on the server it also shows the **family map** (through this server's tile
 cache), **alerts as notifications** (it checks the feed - no Google push), people's **day tracks**, **check-in**
-("Ava checked in at Home"), **pause** and **hide for an hour**, and what is shared and with whom. No Google Play
+("Ava checked in at Home"), **pause** and **hide for an hour**, and what is shared and with whom; with **1.5** the family can add and change shared Places from the app (1.9). No Google Play
 services, no Google Maps. Updates for it come from this server: put the signed `latest.json` and APK into the data
 volume's `app` folder (its `tools/publish-update.ps1` does that; see [NAS-DEPLOY.md](NAS-DEPLOY.md#the-android-apps-updates))
 and new phones can download it from `/app/` (the setup dialog links to it).
@@ -156,7 +161,7 @@ is `DEMO=1` in `.env` or Admin > Demo mode, and stays off unless you turn it on.
 
 ![Demo mode, Hybrid view: a made-up family, Places and alerts (test tiles stand in for the imagery)](docs/demo-desktop-hybrid.png)
 
-Tests: `cd server && npm test` (122 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
+Tests: `cd server && npm test` (129 unit tests: OwnTracks parsing, geofences and hysteresis with synthetic and replayed
 GPS traces, the dwell time, exit circle and low-accuracy fixes, every alert rule, battery and critical battery, no
 update, schedules and holidays, quiet hours on chosen days and urgent rules, de-duplication, auth, retention and
 deletion, secretbox vectors, the QR encoder read back by an independent decoder, demo generation, the map styles,
@@ -164,7 +169,7 @@ attribution and the tile cache against a fake provider, the HTTP API, the Androi
 check-in, tiles with the phone token and app updates; 1.3: MapTiler Streets and dark maps, and the status card's
 rules; 1.4: ringing - who may ring, the rate limit, delivery over the feed and /pub, the acks, expiry - and the weekly
 summary - time at Places, distance, alerts, low batteries, paused times, retention, the schedule - plus the contract
-files `test/contract/ring.json` and `summary.json` that Hallow Places for Android's tests check too). `node test/integration.mjs` runs the server
+files `test/contract/ring.json` and `summary.json` that Hallow Places for Android's tests check too; 1.5: Places from the app - the checks, the admin's switch, the feed line and log, rules removed with a Place, setWaypoints to the phones, the rate limit). `node test/integration.mjs` runs the server
 with a fake OwnTracks phone replaying a made-up day, local stand-ins for Discord, ntfy and the street and satellite
 tiles, and muted headless Edge at phone and desktop sizes in light and dark (the style switch and its credits, demo
 mode; 1.4: a ring from one family member to another's phone and the weekly summary card); Edge is always killed afterwards and the run stops itself after 5 minutes. All places and positions in the tests
@@ -172,6 +177,13 @@ and pictures are made up (in the open Atlantic Ocean; the demo's in a public par
 
 ## What's new
 
+- **1.5** - **The family can edit shared Places from the phone.** Hallow Places for Android 1.9 adds, changes and
+  removes Places (`POST /api/phone/place`, `/api/phone/place/delete`, with the phone's own token) when **Family can edit
+  shared places** is on - Admin > Settings, on by default. The same checks as the Admin page (name up to 40 characters,
+  a real position, a radius of 25 m - 5 km), no two Places with the same name, at most 100 Places and 20 changes per
+  person in 10 minutes; a moved Place starts fresh (no false arrive / leave), removing one removes its rules. Each
+  change is in the activity ("Ben renamed the Place School to High school") and the log; the phones get the new list
+  with their next family check or position. Older apps and OwnTracks phones are unchanged.
 - **1.4** - **Find my phone and a weekly family summary.** **Ring** on a family member's card (web map or Hallow Places
   for Android 1.4) plays a loud alarm-stream sound on their phone for up to 30 s, even on silent, with a full-screen
   notice saying who rang and a Stop button. It travels over the channel the phone already uses (no Firebase, no Google

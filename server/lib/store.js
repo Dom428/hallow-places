@@ -35,6 +35,7 @@ export const SETTINGS_DEFAULTS = {
   ntfyTopic: '',
   ntfyToken: '',
   familyInOwnTracks: true,
+  familyEditPlaces: true,    // 1.5: the family may add / change / remove Places from the Hallow Places app (Admin > Settings)
   summaryDay: 0,             // 1.4: the weekly family summary: 0 = Sunday ... 6 = Saturday, -1 = off
   summaryTime: '18:00',      // ...at this time (the server's time zone)
 };

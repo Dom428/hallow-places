@@ -219,3 +219,4 @@ form label input, form label select, .field input, .field select { margin-top: 4
 .weekp { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
 .weekp:first-of-type { border-top: 0; }
 .weekp .grow { flex: 1; min-width: 0; }
+.feed .dot.place { background: var(--lilac); opacity: .7; }   /* 1.5: a Place added / changed / removed in the app */

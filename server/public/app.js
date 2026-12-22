@@ -583,13 +583,14 @@ async function renderAdmin() {
     <div class="rowf"><label class="field">...or this far past the edge (m)<input name="leaveMeters" type="number" min="50" max="5000" value="${st.leaveMeters}"></label><label class="field">Same alert again after (min)<input name="cooldownMinutes" type="number" min="0" max="1440" value="${st.cooldownMinutes}"></label></div>
     <label class="field">Holidays (no school / work) for rules marked "not on holidays"<input name="holidays" value="${esc((st.holidays || []).join(' '))}" placeholder="2026-12-24 2026-12-25 2027-01-01"></label>
     <label class="check"><input type="checkbox" name="familyInOwnTracks" ${st.familyInOwnTracks ? 'checked' : ''}> Show the family in the OwnTracks app too</label>
+    <label class="check"><input type="checkbox" name="familyEditPlaces" ${st.familyEditPlaces !== false ? 'checked' : ''}> Family can edit shared places (add, change and remove Places in the Hallow Places app)</label>
     <h2>Weekly family summary</h2>
     <p class="small muted">Once a week everyone gets a short summary of the past seven days - Places and time there, distance, alerts and low batteries - on this page and as a notification in the Hallow Places app. Paused times show as paused.</p>
     <div class="rowf"><label class="field">Day<select name="summaryDay"><option value="-1"${st.summaryDay === -1 ? ' selected' : ''}>Off</option>${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((n, i) => `<option value="${i}"${st.summaryDay === i ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label class="field">Time<input name="summaryTime" type="time" value="${esc(st.summaryTime || '18:00')}"></label><button type="button" data-a="sumnow">Make it now</button></div>
     <div class="actions"><button class="accent">Save settings</button></div><div class="msg"></div></form>`);
   sb.onsubmit = async e => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(sb)); d.familyInOwnTracks = sb.familyInOwnTracks.checked; d.summaryDay = Number(d.summaryDay);
+    const d = Object.fromEntries(new FormData(sb)); d.familyInOwnTracks = sb.familyInOwnTracks.checked; d.familyEditPlaces = sb.familyEditPlaces.checked; d.summaryDay = Number(d.summaryDay);
     try { await api.post('/api/admin/settings', d); $('.msg', sb).className = 'msg ok'; $('.msg', sb).textContent = 'Saved'; await refresh(); } catch (err) { $('.msg', sb).className = 'msg'; $('.msg', sb).textContent = err.message; }
   };
   sb.querySelector('[data-a=sumnow]').onclick = async () => { try { const r = await api.post('/api/admin/summary'); T.summary = r.summary; $('.msg', sb).className = 'msg ok'; $('.msg', sb).textContent = 'Made - everyone sees it now'; showSummary(r.summary); } catch (err) { $('.msg', sb).className = 'msg'; $('.msg', sb).textContent = err.message; } };

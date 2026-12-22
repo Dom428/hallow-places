@@ -22,7 +22,9 @@ import { createDemo } from './lib/demo.js';
 import { createRinger, ringMessage, deviceCanRing } from './lib/ring.js';
 import { familyWeek, viewSummary, summaryDue } from './lib/summary.js';
 
-export const VERSION = '1.4';
+export const VERSION = '1.5';
+const PHONE_PLACES_MAX = 100;     // 1.5: Places the family may have when adding from the app
+const PHONE_PLACE_EDITS = 20;     // ...and changes per person in 10 minutes
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const COLORS = ['#F07820', '#7A5CC0', '#2E9E6A', '#2F7FD8', '#D8436A', '#B8901E', '#1E9EA8', '#8C6A4A'];
 const FROM_TUNNEL = ip => /^(127\.|::1$|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
@@ -163,6 +165,7 @@ export function createServer(opts = {}) {
   }
   const visibleFeed = (n = 60) => store.state.feed.filter(a => { const p = person(a.person); return p && visible(p); }).slice(0, n);
   const publicPlace = p => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon, radius: p.radius });
+  const placesForPhone = () => C.places.map(x => ({ ...publicPlace(x), tst: x.tst }));
 
   function viewersOf() {
     return C.people.filter(p => p.passwordHash).map(p => p.name);
@@ -280,11 +283,11 @@ export function createServer(opts = {}) {
       const st = resolveStyles(s, { providers });
       return json(res, 200, {
         version: VERSION, me: meInfo(), timeZone: tz(), retentionDays: s.retentionDays, now: now(),
-        people: C.people.map(publicPerson), places: C.places.map(x => ({ ...publicPlace(x), tst: x.tst })), feed: visibleFeed(60),
+        people: C.people.map(publicPerson), places: placesForPhone(), feed: visibleFeed(60),
         map: { styles: st.styles, defaultStyle: st.default, maxZoom: s.maxZoom },
         sharing: sharingFor(p),
         // what this server can do for the app; there is no SOS: alerts go to the feed, Discord and ntfy, not to an emergency service
-        features: { pauseFor: true, checkin: true, track: true, tiles: s.tileCache !== false, sos: false, ring: true, summary: true },
+        features: { pauseFor: true, checkin: true, track: true, tiles: s.tileCache !== false, sos: false, ring: true, summary: true, editPlaces: s.familyEditPlaces !== false },
         rings: deviceCanRing(dev) ? ringer.pendingFor(p.id) : [], summary: summaryMeta(),
       });
     }
@@ -337,8 +340,69 @@ export function createServer(opts = {}) {
       noteRing(rg);
       return json(res, 200, { ok: true, status: rg.status });
     }
+    // 1.5: add, change or remove a shared Place from the app - when the admin lets the family (Admin > Settings, on by default)
+    if (route === 'POST /api/phone/place' || route === 'POST /api/phone/place/delete') {
+      if (s.familyEditPlaces === false) return fail(res, 403, 'Your admin has turned off editing Places from the app');
+      if (!placeEditAllowed(p.id)) return fail(res, 429, 'Too many changes to Places - try again in a few minutes');
+      try {
+        if (route.endsWith('/delete')) {
+          const pl = deletePlace(str(body.id, 40));
+          engine.emit('place', p, { text: `${p.name} removed the Place ${pl.name}`, push: false });
+          log(`${p.user} removed the Place ${pl.name} in the app`);
+          return json(res, 200, { ok: true, places: placesForPhone() });
+        }
+        const before = body.id ? place(str(body.id, 40)) : null, oldName = before ? before.name : null;
+        const r = savePlace({ ...body, id: body.id ? str(body.id, 40) : null }, { unique: true });
+        const what = r.created ? `added the Place ${r.place.name}` : r.renamed ? `renamed the Place ${oldName} to ${r.place.name}` : `changed the Place ${r.place.name}`;
+        engine.emit('place', p, { place: r.place.id, text: `${p.name} ${what}`, push: false });
+        log(`${p.user} ${what} in the app`);
+        return json(res, 200, { ok: true, place: { ...publicPlace(r.place), tst: r.place.tst }, places: placesForPhone() });
+      } catch (e) { return fail(res, e.message === 'no such Place' ? 404 : 400, e.message); }
+    }
     if (route === 'GET /api/phone/summary') return json(res, 200, { summary: viewSummary(store.state.summary, C.people, tz()) });
     return fail(res, 404, 'not found');
+  }
+
+  // ---- Places: written by the admin (web) and, from 1.5, by the family from the Hallow Places app (`familyEditPlaces`, on by
+  // default, Admin > Settings). The same checks for both; a moved Place starts fresh, silently; the phones get the new list through
+  // setWaypoints (its version hash changes) and the family check.
+  function savePlace(body, { unique = false } = {}) {
+    const name = str(body.name, 40).replace(/[\u0000-\u001f]/g, ' ').trim(); if (!name) throw new Error('a name, please');
+    const lat = fin(body.lat, -90, 90), lon = fin(body.lon, -180, 180), radius = fin(body.radius, 25, 5000);
+    if (lat == null || lon == null) throw new Error('latitude / longitude');
+    if (radius == null) throw new Error('radius: 25-5000 m');
+    let pl = body.id ? place(body.id) : null;
+    if (body.id && !pl) throw new Error('no such Place');
+    if (unique && C.places.some(x => x !== pl && x.name.toLowerCase() === name.toLowerCase())) throw new Error(`there is already a Place called ${name}`);
+    if (!pl && unique && C.places.length >= PHONE_PLACES_MAX) throw new Error(`at most ${PHONE_PLACES_MAX} Places`);
+    const created = !pl;
+    if (!pl) {
+      let tst = Math.floor(now() / 1000); while (C.places.some(x => x.tst === tst)) tst++;
+      pl = { id: 'pl-' + newToken(6).toLowerCase().replace(/[^a-z0-9]/g, 'x'), tst };
+      C.places.push(pl);
+    }
+    const r6 = v => Math.round(v * 1e6) / 1e6;
+    const moved = pl.lat !== r6(lat) || pl.lon !== r6(lon) || pl.radius !== Math.round(radius);
+    const renamed = pl.name !== name;
+    Object.assign(pl, { name, lat: r6(lat), lon: r6(lon), radius: Math.round(radius) });
+    if (moved) for (const g of Object.values(store.state.geo)) delete g[pl.id];   // start fresh, silently
+    store.saveConfig();
+    return { place: pl, created, moved, renamed };
+  }
+  function deletePlace(id) {
+    const pl = place(id); if (!pl) throw new Error('no such Place');
+    C.places = C.places.filter(x => x.id !== id);
+    C.rules = C.rules.filter(r => r.place !== id);
+    for (const g of Object.values(store.state.geo)) delete g[id];
+    store.saveConfig();
+    return pl;
+  }
+  // 1.5: at most this many Place changes per person in 10 minutes from the app
+  const placeEdits = new Map();
+  function placeEditAllowed(pid) {
+    const t = now(), list = (placeEdits.get(pid) || []).filter(x => t - x < 600000);
+    if (list.length >= PHONE_PLACE_EDITS) { placeEdits.set(pid, list); return false; }
+    list.push(t); placeEdits.set(pid, list); return true;
   }
 
   // ---- 1.4: ring a phone (the web page and the app). Waits a few seconds for the phone to answer.
@@ -612,32 +676,8 @@ export function createServer(opts = {}) {
         setPause(p, true); store.saveConfig();
         return json(res, 200, { ok: true });
       }
-      if (route === 'POST /api/admin/place') {
-        const name = str(body.name, 40); if (!name) throw new Error('a name, please');
-        const lat = fin(body.lat, -90, 90), lon = fin(body.lon, -180, 180), radius = fin(body.radius, 25, 5000);
-        if (lat == null || lon == null) throw new Error('latitude / longitude');
-        if (radius == null) throw new Error('radius: 25-5000 m');
-        let pl = body.id ? place(body.id) : null;
-        if (body.id && !pl) throw new Error('no such Place');
-        if (!pl) {
-          let tst = Math.floor(now() / 1000); while (C.places.some(x => x.tst === tst)) tst++;
-          pl = { id: 'pl-' + newToken(6).toLowerCase().replace(/[^a-z0-9]/g, 'x'), tst };
-          C.places.push(pl);
-        }
-        const moved = pl.lat !== lat || pl.lon !== lon || pl.radius !== radius;
-        Object.assign(pl, { name, lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6, radius: Math.round(radius) });
-        if (moved) for (const g of Object.values(store.state.geo)) delete g[pl.id];   // start fresh, silently
-        store.saveConfig();
-        return json(res, 200, { ok: true, id: pl.id });
-      }
-      if (route === 'POST /api/admin/place/delete') {
-        if (!place(body.id)) throw new Error('no such Place');
-        C.places = C.places.filter(x => x.id !== body.id);
-        C.rules = C.rules.filter(r => r.place !== body.id);
-        for (const g of Object.values(store.state.geo)) delete g[body.id];
-        store.saveConfig();
-        return json(res, 200, { ok: true });
-      }
+      if (route === 'POST /api/admin/place') { const r = savePlace(body); log(`admin ${r.created ? 'added' : 'changed'} the Place ${r.place.name}`); return json(res, 200, { ok: true, id: r.place.id }); }
+      if (route === 'POST /api/admin/place/delete') { const pl = deletePlace(body.id); log(`admin removed the Place ${pl.name}`); return json(res, 200, { ok: true }); }
       if (route === 'POST /api/admin/rule') {
         const r = cleanRule(body);
         const i = C.rules.findIndex(x => x.id === r.id);
@@ -679,6 +719,7 @@ export function createServer(opts = {}) {
         if (body.ntfyTopic !== undefined) { const t = str(body.ntfyTopic, 64); if (t && !/^[A-Za-z0-9_-]+$/.test(t)) throw new Error('ntfy topic: letters, digits, - and _'); n.ntfyTopic = t; }
         if (body.ntfyToken !== undefined) n.ntfyToken = str(body.ntfyToken, 200);
         if (body.familyInOwnTracks !== undefined) n.familyInOwnTracks = !!body.familyInOwnTracks;
+        if (body.familyEditPlaces !== undefined) n.familyEditPlaces = !!body.familyEditPlaces;   // 1.5
         // 1.4: the weekly summary's day (-1 = off) and time
         if (body.summaryDay !== undefined) { const d = Number(body.summaryDay); if (!Number.isInteger(d) || d < -1 || d > 6) throw new Error('summary day: off or Sunday - Saturday'); n.summaryDay = d; }
         if (body.summaryTime !== undefined) { if (!HM_RE.test(body.summaryTime)) throw new Error('summary time looks like 18:00'); n.summaryTime = body.summaryTime; }
